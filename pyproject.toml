@@ -7,7 +7,7 @@ name = "packetscope"
 version = "0.1.0"
 description = "Offline PCAP/PCAPNG analysis"
 requires-python = ">=3.13"
-dependencies = []
+dependencies = ["streamlit>=1.50"]
 
 [project.optional-dependencies]
 test = ["pytest>=8"]

@@ -61,6 +61,27 @@ Records without timestamps are ignored; timestamped records must be ordered.
 Only the first alert for each source/target or source is emitted per capture.
 These rules are explainable heuristics, not proof of malicious activity.
 
+## Streamlit dashboard
+
+Build the Rust parser and install PacketScope with its test dependencies:
+
+```sh
+cargo build --release --manifest-path rust/packetscope-parser/Cargo.toml
+python -m pip install --editable ".[test]"
+```
+
+Start the dashboard on the local machine:
+
+```sh
+streamlit run app.py --server.address 127.0.0.1
+```
+
+The dashboard looks for the parser in the Rust `target/release` or
+`target/debug` directory. Set `PACKETSCOPE_PARSER` to use another executable.
+It accepts captures up to 100 MiB and analyzes at most 1,000,000 packet
+records. The summary includes protocol counts, top source/destination
+addresses, a packet sample, and detection alerts with packet evidence.
+
 ## CI
 
 GitHub Actions checks Rust formatting, tests, and Clippy, builds the parser,

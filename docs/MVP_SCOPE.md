@@ -134,6 +134,11 @@ evidence. It emits only the first matching alert per source/target for port
 scans and per source for connection rate in one capture. Input records must be
 ordered by timestamp; records with a null timestamp are ignored.
 
+The Streamlit dashboard runs the Rust parser locally, shows protocol and
+top-address statistics, and limits uploads to 100 MiB and analysis to
+1,000,000 packet records. Alert evidence and packet samples are displayed
+without packet payload contents.
+
 ## Scope boundaries
 
 - Analysis is offline and operates only on supplied PCAP/PCAPNG files.

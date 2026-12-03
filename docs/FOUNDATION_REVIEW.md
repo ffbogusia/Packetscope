@@ -23,8 +23,9 @@ decision.
 The repository now contains a minimal Python package targeting 3.13, a Rust
 CLI adapter, synthetic integration tests, and GitHub Actions checks for both
 languages.
-The Python detection engine, dashboard, sample capture fixtures, and Docker
-configuration are not implemented.
+The Streamlit dashboard now connects the parser, analysis summary, and
+detection engine. Sample capture fixtures and Docker configuration are not
+implemented.
 
 The Python adapter consumes the Rust parser's provisional JSON Lines record.
 The Python detection engine implements the two proposed MVP heuristics and
@@ -51,7 +52,7 @@ alert contracts and detection thresholds still need joint review.
 3. Jointly approve the JSON Lines record and alert contracts (Issue #5).
 4. Jointly approve or tune the implemented detection defaults and alert
    contract.
-5. Build the dashboard after the detection and alert interfaces stabilize.
+5. Review the dashboard workflows and test it with authorized PCAP captures.
 
 This is a suggested order, not a binding architecture. In particular, the
 team may choose to add CI earlier so subsequent work is checked automatically.
