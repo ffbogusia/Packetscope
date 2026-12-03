@@ -6,6 +6,8 @@ from unittest.mock import Mock
 
 import pytest
 
+from packetscope.detections import DetectionAlert, DetectionConfig
+from packetscope.live_alerts import LiveAlertProcessor
 import packetscope.live_capture as live_capture_module
 from packetscope.live_capture import (
     CAPTURE_ROTATION_FILE_BYTES,
@@ -70,6 +72,7 @@ def test_capture_uses_one_non_promiscuous_interface_and_resource_limits(
     expected_filter: list[str] | None,
 ) -> None:
     executable = _write_fake_dumpcap(tmp_path)
+    tshark = _write_fake_tshark(tmp_path)
     args_file = tmp_path / "capture-args.json"
     monkeypatch.setenv("PACKETSCOPE_FAKE_CAPTURE_ARGS", str(args_file))
 
@@ -77,6 +80,7 @@ def test_capture_uses_one_non_promiscuous_interface_and_resource_limits(
         "eth0",
         port,
         executable=executable,
+        tshark_executable=tshark,
         capture_directory=tmp_path / "PCAP",
     )
     try:
@@ -96,12 +100,16 @@ def test_capture_uses_one_non_promiscuous_interface_and_resource_limits(
     assert args[args.index("-s") + 1] == str(CAPTURE_SNAPLEN_BYTES)
     assert "-a" not in args
     assert args[args.index("-F") + 1] == "pcap"
+    assert args[args.index("-o") + 1] == "tcp.desegment_tcp_streams:FALSE"
+    assert "-P" in args
+    assert args[args.index("-T") + 1] == "fields"
+    assert args[args.index("-e") + 1] == "frame.time_epoch"
+    assert "tcp.payload" in args
     ring_options = [
         args[index + 1] for index, value in enumerate(args[:-1]) if value == "-b"
     ]
     assert f"filesize:{CAPTURE_ROTATION_FILE_BYTES // 1024}" in ring_options
     assert f"files:{live_capture_module.MAX_CAPTURE_FILES}" in ring_options
-    assert "printname:stdout" in ring_options
     assert len(capture_paths) == 1
     assert capture_paths[0].parent == tmp_path / "PCAP"
     assert capture_paths[0].suffix == ".pcap"
@@ -164,6 +172,7 @@ def test_capture_ring_buffer_size_accounts_for_existing_archive(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     executable = _write_fake_dumpcap(tmp_path)
+    tshark = _write_fake_tshark(tmp_path)
     args_file = tmp_path / "capture-args.json"
     capture_directory = tmp_path / "PCAP"
     capture_directory.mkdir()
@@ -178,6 +187,7 @@ def test_capture_ring_buffer_size_accounts_for_existing_archive(
         "eth0",
         None,
         executable=executable,
+        tshark_executable=tshark,
         capture_directory=capture_directory,
     )
     try:
@@ -195,6 +205,82 @@ def test_capture_ring_buffer_size_accounts_for_existing_archive(
         args[index + 1] for index, value in enumerate(args[:-1]) if value == "-b"
     ]
     assert "files:1" in ring_options
+
+
+def test_capture_stream_emits_live_alerts_before_stop(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    dumpcap = _write_fake_dumpcap(tmp_path)
+    tshark = _write_fake_tshark(tmp_path)
+    monkeypatch.setenv(
+        "PACKETSCOPE_FAKE_CAPTURE_LINE",
+        _tshark_syn_line(1, 22),
+    )
+    processor = LiveAlertProcessor(
+        config=DetectionConfig(
+            port_scan_min_distinct_ports=1,
+            connection_rate_min_records=100,
+        ),
+        max_records=10,
+    )
+
+    session = start_live_capture(
+        "eth0",
+        None,
+        executable=dumpcap,
+        tshark_executable=tshark,
+        capture_directory=tmp_path / "PCAP",
+        alert_processor=processor,
+    )
+    try:
+        for _ in range(200):
+            snapshot = session.alert_snapshot
+            if snapshot is not None and snapshot.total_alert_count:
+                break
+            time.sleep(0.01)
+        else:
+            pytest.fail(
+                f"live alert was not emitted: {snapshot}; "
+                f"stream error: {session._stream_error}"
+            )
+
+        assert snapshot is not None
+        assert snapshot.processed_records == 1
+        assert isinstance(snapshot.alerts[0], DetectionAlert)
+    finally:
+        session.cleanup()
+
+
+def test_capture_surfaces_malformed_tshark_packet_output(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    dumpcap = _write_fake_dumpcap(tmp_path)
+    tshark = _write_fake_tshark(tmp_path)
+    monkeypatch.setenv("PACKETSCOPE_FAKE_CAPTURE_LINE", "malformed")
+    processor = LiveAlertProcessor(max_records=10)
+
+    session = start_live_capture(
+        "eth0",
+        None,
+        executable=dumpcap,
+        tshark_executable=tshark,
+        capture_directory=tmp_path / "PCAP",
+        alert_processor=processor,
+    )
+    try:
+        for _ in range(200):
+            if session._stream_error is not None:
+                break
+            time.sleep(0.01)
+        else:
+            pytest.fail("malformed TShark output was not reported")
+
+        with pytest.raises(LiveCaptureError, match="could not process live packet"):
+            session.stop()
+    finally:
+        session.cleanup()
 
 
 @pytest.mark.parametrize(
@@ -251,6 +337,67 @@ args = sys.argv[1:]
 args_file = os.environ.get("PACKETSCOPE_FAKE_CAPTURE_ARGS")
 if args_file:
     Path(args_file).write_text(json.dumps(args), encoding="utf-8")
+packet_line = os.environ.get("PACKETSCOPE_FAKE_CAPTURE_LINE")
+if packet_line:
+    print(packet_line, flush=True)
+while True:
+    time.sleep(0.05)
+""",
+        encoding="utf-8",
+    )
+    executable.chmod(executable.stat().st_mode | 0o111)
+    return executable
+
+
+def _tshark_syn_line(destination_port: int, second: int) -> str:
+    return "\t".join(
+        [
+            f"{second}.000000000",
+            "192.0.2.10",
+            "",
+            "198.51.100.10",
+            "",
+            "40000",
+            "",
+            str(destination_port),
+            "",
+            "6",
+            "",
+            "0x0002",
+            "",
+            "",
+            "",
+            "",
+        ]
+    )
+
+
+def _write_fake_tshark(directory: Path) -> Path:
+    executable = directory / "tshark"
+    executable.write_text(
+        """#!/usr/bin/env python3
+import json
+import os
+import signal
+import sys
+import time
+from pathlib import Path
+
+def finish(*_):
+    args = sys.argv[1:]
+    base = Path(args[args.index("-w") + 1])
+    capture_path = base.with_name(f"{base.stem}_00001_20261203123456{base.suffix}")
+    capture_path.write_bytes(b"synthetic capture")
+    raise SystemExit(0)
+
+signal.signal(signal.SIGINT, finish)
+args = sys.argv[1:]
+args_file = os.environ.get("PACKETSCOPE_FAKE_CAPTURE_ARGS")
+if args_file:
+    Path(args_file).write_text(json.dumps(args), encoding="utf-8")
+packet_line = os.environ.get("PACKETSCOPE_FAKE_CAPTURE_LINE")
+if packet_line:
+    print(packet_line, flush=True)
 while True:
     time.sleep(0.05)
 """,

@@ -5,7 +5,9 @@ import os
 from pathlib import Path
 
 import packetscope.live_dashboard as live_dashboard_module
-from packetscope.live_capture import CaptureFileInfo
+from packetscope.detections import DetectionAlert
+from packetscope.live_alerts import LiveAlertSnapshot
+from packetscope.live_capture import CaptureFileInfo, CaptureInterface
 from packetscope.models import CaptureTimestamp, PacketRecord
 from streamlit.testing.v1 import AppTest
 
@@ -34,6 +36,10 @@ def test_live_dashboard_lists_local_interfaces_without_starting_capture(
     ]
     assert not any(
         element.label == "Maximum session duration (seconds)"
+        for element in app.number_input
+    )
+    assert any(
+        element.label == "Maximum packets for live and final analysis"
         for element in app.number_input
     )
     assert any("10 GB" in caption.value for caption in app.caption)
@@ -118,6 +124,54 @@ def test_archive_files_can_be_selected_and_analyzed_in_capture_order(
         error.value for error in app.error
     ]
     assert any("PCAP archive (2 file(s))" in header.value for header in app.header)
+
+
+def test_live_dashboard_displays_alerts_while_capture_is_running(
+    monkeypatch,
+) -> None:
+    record = _packet(1)
+    assert record.timestamp is not None
+    alert = DetectionAlert(
+        rule="tcp_port_scan",
+        source_ip=record.source_ip,
+        destination_ip=record.destination_ip,
+        start_timestamp=record.timestamp,
+        end_timestamp=record.timestamp,
+        window_seconds=60,
+        observed_count=20,
+        evidence=(record,),
+        observed_ports=(22, 80),
+    )
+    snapshot = LiveAlertSnapshot(
+        processed_records=100,
+        total_alert_count=1,
+        alerts=(alert,),
+        warnings=(),
+    )
+
+    class FakeSession:
+        interface = CaptureInterface("eth0", "Ethernet")
+        is_running = True
+        seconds_elapsed = 4
+        alert_snapshot = snapshot
+
+    monkeypatch.setattr(live_dashboard_module, "LiveCaptureSession", FakeSession)
+    monkeypatch.setattr(
+        live_dashboard_module,
+        "list_capture_interfaces",
+        lambda: (CaptureInterface("eth0", "Ethernet"),),
+    )
+    monkeypatch.setattr(
+        live_dashboard_module, "capture_storage_usage", lambda: (0, 0)
+    )
+    monkeypatch.setattr(live_dashboard_module, "list_capture_files", lambda: ())
+    app = AppTest.from_file(str(APP_FILE))
+    app.session_state["live_capture"] = FakeSession()
+    app = app.run()
+
+    assert not app.exception
+    assert any("Live alerts (1)" == element.value for element in app.subheader)
+    assert any("TCP port scan" in element.label for element in app.expander)
 
 
 def _write_fake_dumpcap(directory: Path, *, success: bool) -> Path:

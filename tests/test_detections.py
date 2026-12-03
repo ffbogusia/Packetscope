@@ -45,6 +45,23 @@ def test_detects_tcp_syn_scan_and_includes_port_evidence() -> None:
     ]
 
 
+def test_detection_engine_resets_between_capture_iterables() -> None:
+    config = DetectionConfig(
+        port_scan_min_distinct_ports=2,
+        connection_rate_min_records=100,
+    )
+    records = [
+        _packet(1, destination_port=22, tcp_flags=0x02),
+        _packet(2, destination_port=80, tcp_flags=0x02),
+    ]
+    engine = DetectionEngine(config)
+
+    first = list(engine.detect(records))
+    second = list(engine.detect(records))
+
+    assert first == second
+
+
 def test_benign_tcp_traffic_does_not_trigger_port_scan() -> None:
     config = DetectionConfig(port_scan_min_distinct_ports=3)
     records = [

@@ -51,11 +51,12 @@ dashboard connects upload, parser, summary statistics, and explainable
 detection alerts. Users can import and create Suricata-style HTTP signatures
 from a supported subset, which run against extracted cleartext HTTP/1 request
 URIs; legacy JSON metadata rules remain available. A separate local live
-monitor uses Wireshark's `dumpcap` with interface selection and a 10 GB
-rotating PCAP archive. Capture continues until manually stopped and depends on
-the account's existing operating-system permissions; TShark uses the same
-capture engine. The MVP scope, thresholds, and cross-language record/alert
-contracts still require approval from both developers.
+monitor uses TShark through Wireshark's `dumpcap` capture engine, streams
+packet metadata to the detection engines for alerts during capture, and writes
+a 10 GB rotating PCAP archive. Capture continues until manually stopped and
+depends on the account's existing operating-system permissions. The MVP scope,
+thresholds, and cross-language record/alert contracts still require approval
+from both developers.
 
 ## Next step
 Review the MVP thresholds, alert contract, and custom-rule schema; then test

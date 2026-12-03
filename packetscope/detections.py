@@ -59,50 +59,52 @@ class DetectionAlert:
 class DetectionEngine:
     def __init__(self, config: DetectionConfig | None = None) -> None:
         self._config = config or DetectionConfig()
+        self._reset()
 
-    def detect(self, records: Iterable[PacketRecord]) -> Iterator[DetectionAlert]:
-        """Yield one alert per matching source/target or source in a capture."""
-        port_scan_windows: dict[
+    def _reset(self) -> None:
+        self._port_scan_windows: dict[
             tuple[IpAddress, IpAddress], dict[int, tuple[int, PacketRecord]]
         ] = defaultdict(dict)
-        rate_windows: dict[IpAddress, deque[tuple[int, PacketRecord]]] = defaultdict(
-            deque
-        )
-        alerted_scans: set[tuple[IpAddress, IpAddress]] = set()
-        alerted_sources: set[IpAddress] = set()
-        previous_timestamp: int | None = None
+        self._rate_windows: dict[
+            IpAddress, deque[tuple[int, PacketRecord]]
+        ] = defaultdict(deque)
+        self._alerted_scans: set[tuple[IpAddress, IpAddress]] = set()
+        self._alerted_sources: set[IpAddress] = set()
+        self._previous_timestamp: int | None = None
 
-        for record in records:
-            timestamp = record.timestamp
-            if timestamp is None:
-                continue
-            current_time = _timestamp_nanoseconds(timestamp)
-            if previous_timestamp is not None and current_time < previous_timestamp:
-                raise ValueError("packet records must be ordered by timestamp")
-            previous_timestamp = current_time
+    def observe(self, record: PacketRecord) -> tuple[DetectionAlert, ...]:
+        alerts: list[DetectionAlert] = []
+        timestamp = record.timestamp
+        if timestamp is None:
+            return ()
+        current_time = _timestamp_nanoseconds(timestamp)
+        if (
+            self._previous_timestamp is not None
+            and current_time < self._previous_timestamp
+        ):
+            raise ValueError("packet records must be ordered by timestamp")
+        self._previous_timestamp = current_time
 
-            if _is_tcp_syn(record) and record.destination_port is not None:
-                key = (record.source_ip, record.destination_ip)
-                if key not in alerted_scans:
-                    port_window = port_scan_windows[key]
-                    cutoff = (
-                        current_time
-                        - self._config.port_scan_window_seconds
-                        * _NANOSECONDS_PER_SECOND
+        if _is_tcp_syn(record) and record.destination_port is not None:
+            key = (record.source_ip, record.destination_ip)
+            if key not in self._alerted_scans:
+                port_window = self._port_scan_windows[key]
+                cutoff = (
+                    current_time
+                    - self._config.port_scan_window_seconds
+                    * _NANOSECONDS_PER_SECOND
+                )
+                for port, (event_time, _) in tuple(port_window.items()):
+                    if event_time < cutoff:
+                        del port_window[port]
+                port_window[record.destination_port] = (current_time, record)
+
+                if len(port_window) >= self._config.port_scan_min_distinct_ports:
+                    evidence = tuple(
+                        port_window[port][1] for port in sorted(port_window)
                     )
-                    for port, (event_time, _) in tuple(port_window.items()):
-                        if event_time < cutoff:
-                            del port_window[port]
-                    port_window[record.destination_port] = (current_time, record)
-
-                    if (
-                        len(port_window)
-                        >= self._config.port_scan_min_distinct_ports
-                    ):
-                        evidence = tuple(
-                            port_window[port][1] for port in sorted(port_window)
-                        )
-                        yield DetectionAlert(
+                    alerts.append(
+                        DetectionAlert(
                             rule="tcp_port_scan",
                             source_ip=record.source_ip,
                             destination_ip=record.destination_ip,
@@ -115,43 +117,52 @@ class DetectionEngine:
                             observed_ports=tuple(sorted(port_window)),
                             evidence=evidence,
                         )
-                        alerted_scans.add(key)
-                        del port_scan_windows[key]
+                    )
+                    self._alerted_scans.add(key)
+                    del self._port_scan_windows[key]
 
-            if (
-                record.protocol in {"tcp", "udp"}
-                and record.source_port is not None
-                and record.destination_port is not None
-                and record.source_ip not in alerted_sources
-            ):
-                rate_window = rate_windows[record.source_ip]
-                cutoff = (
-                    current_time
-                    - self._config.connection_rate_window_seconds
-                    * _NANOSECONDS_PER_SECOND
-                )
-                while rate_window and rate_window[0][0] < cutoff:
-                    rate_window.popleft()
-                rate_window.append((current_time, record))
+        if (
+            record.protocol in {"tcp", "udp"}
+            and record.source_port is not None
+            and record.destination_port is not None
+            and record.source_ip not in self._alerted_sources
+        ):
+            rate_window = self._rate_windows[record.source_ip]
+            cutoff = (
+                current_time
+                - self._config.connection_rate_window_seconds
+                * _NANOSECONDS_PER_SECOND
+            )
+            while rate_window and rate_window[0][0] < cutoff:
+                rate_window.popleft()
+            rate_window.append((current_time, record))
 
-                if len(rate_window) >= self._config.connection_rate_min_records:
-                    evidence = tuple(packet for _, packet in rate_window)
-                    destinations = {packet.destination_ip for packet in evidence}
-                    yield DetectionAlert(
+            if len(rate_window) >= self._config.connection_rate_min_records:
+                evidence = tuple(packet for _, packet in rate_window)
+                destinations = {packet.destination_ip for packet in evidence}
+                alerts.append(
+                    DetectionAlert(
                         rule="unusual_connection_rate",
                         source_ip=record.source_ip,
                         destination_ip=None,
-                        start_timestamp=_timestamp_from_nanoseconds(
-                            rate_window[0][0]
-                        ),
+                        start_timestamp=_timestamp_from_nanoseconds(rate_window[0][0]),
                         end_timestamp=timestamp,
                         window_seconds=self._config.connection_rate_window_seconds,
                         observed_count=len(evidence),
                         distinct_destination_count=len(destinations),
                         evidence=evidence,
                     )
-                    alerted_sources.add(record.source_ip)
-                    del rate_windows[record.source_ip]
+                )
+                self._alerted_sources.add(record.source_ip)
+                del self._rate_windows[record.source_ip]
+
+        return tuple(alerts)
+
+    def detect(self, records: Iterable[PacketRecord]) -> Iterator[DetectionAlert]:
+        """Yield one alert per matching source/target or source in a capture."""
+        self._reset()
+        for record in records:
+            yield from self.observe(record)
 
 
 def _is_tcp_syn(record: PacketRecord) -> bool:

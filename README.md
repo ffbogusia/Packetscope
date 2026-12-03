@@ -109,13 +109,15 @@ Rule files are limited to 64 KiB and 100 active signatures. Analysis stops with
 an explicit error if signature matching exceeds 10,000 alerts. The sidebar
 also retains legacy JSON metadata rules for protocol, addresses, ports, and
 record-count thresholds; those do not inspect HTTP content. Rules are applied
-to uploaded captures or after a live session stops.
+to uploaded captures and to live packet metadata during capture.
 
 ## Separate local live monitor
 
-The optional live monitor uses Wireshark's `dumpcap` locally and shares the
-parser, detections, and custom rules with the offline dashboard. Build the
-parser and start it separately:
+The optional live monitor uses TShark locally, which captures through
+Wireshark's `dumpcap` engine. TShark writes the rotating PCAP archive and
+streams packet metadata to the detection engines so built-in detections,
+custom rules, and HTTP signatures can alert during capture. Build the parser
+and start it separately:
 
 ```sh
 cargo build --release --manifest-path rust/packetscope-parser/Cargo.toml
@@ -123,20 +125,25 @@ streamlit run live_app.py --server.address 127.0.0.1
 ```
 
 It lists local interfaces and requires choosing exactly one. Aggregate `any`,
-remote, and known monitor-mode interfaces are excluded, and `dumpcap` is asked
+remote, and known monitor-mode interfaces are excluded, and TShark is asked
 not to enable promiscuous mode. This cannot undo promiscuous or monitor mode
 enabled elsewhere, so do not select an interface configured to monitor other
 devices. The optional port filter accepts one port or “All ports” (no port
 filter). Capture continues until manually stopped; files are saved in the
-project's `PCAP/` folder as classic `.pcap` files. Wireshark's native ring-buffer
+project's `PCAP/` folder as classic `.pcap` files. TShark's ring-buffer
 rotation keeps the archive below 10 GB and removes the oldest closed captures
 as needed. Files rotate at approximately 64 MiB, and the snap length remains
-limited to 256 bytes per packet. Detection alerts are shown after stopping,
-not as a real-time stream. The dashboard lists retained captures and can
-reanalyze one or more files in chronological order. Capture duration is
+limited to 256 bytes per packet. Alerts are shown during capture; the full
+traffic summary appears after stopping. The dashboard lists retained captures
+and can reanalyze one or more files in chronological order. Capture duration is
 unbounded; post-capture analysis defaults to 1,000,000 packet records and can
 be raised to 10,000,000. Reaching the analysis limit leaves the archived files
 available for a smaller selection or a later analysis.
+
+Live alert processing uses the same packet-record limit configured in the
+capture form. If that limit is reached, capture and PCAP archiving continue,
+but live alert processing pauses and the dashboard displays a warning. Set
+`PACKETSCOPE_TSHARK` if TShark is installed outside `PATH`.
 
 `dumpcap` is Wireshark's dedicated capture engine and is also used by TShark.
 Switching to TShark does not bypass operating-system capture permissions. If

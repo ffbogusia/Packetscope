@@ -9,8 +9,8 @@ do którego masz upoważnienie.
 
 - Python 3.13
 - Rust i Cargo 1.83 lub nowsze
-- Wireshark z programem `dumpcap` — jest to silnik przechwytywania używany
-  również przez TShark
+- Wireshark z programami `dumpcap` i `tshark` — TShark używa silnika
+  przechwytywania `dumpcap`
 - uprawnienia konta do przechwytywania na wybranym interfejsie (potrzebne
   tylko dla lokalnego monitora)
 
@@ -21,6 +21,7 @@ python3.13 --version
 rustc --version
 cargo --version
 command -v dumpcap
+command -v tshark
 ```
 
 Wersja Pythona w projekcie jest ustawiona na 3.13. Jeżeli `python3.13` nie
@@ -48,9 +49,11 @@ source .venv/bin/activate
 
 ## 3. Uprawnienia do lokalnego przechwytywania
 
-PacketScope uruchamia `dumpcap` dostarczany przez Wireshark. TShark i aplikacja
-graficzna Wireshark korzystają z tego samego mechanizmu przechwytywania,
-dlatego samo przełączenie na TShark nie naprawi błędu `Permission denied`.
+PacketScope używa `dumpcap` do wyświetlenia interfejsów, a TShark do
+przechwytywania i strumieniowego przekazywania metadanych pakietów. TShark i
+aplikacja graficzna Wireshark korzystają z tego samego mechanizmu
+przechwytywania, dlatego samo przełączenie na TShark nie naprawi błędu
+`Permission denied`.
 
 Na Debianie/Ubuntu administrator może skonfigurować przechwytywanie dla
 upoważnionego konta systemowego:
@@ -109,7 +112,9 @@ streamlit run live_app.py --server.address 127.0.0.1 --server.port 8502
 
 Otwórz `http://127.0.0.1:8502`, wybierz jeden lokalny interfejs i opcjonalnie
 ustaw filtr portu. Przechwytywanie trwa do kliknięcia **Stop capture and
-analyze**. Alerty są liczone po zatrzymaniu, nie na żywo.
+analyze**. Najnowsze alerty detekcji, reguł własnych i sygnatur HTTP są
+wyświetlane podczas przechwytywania; pełne podsumowanie ruchu i analiza
+zarchiwizowanych plików są dostępne po jego zatrzymaniu.
 
 Pliki są zapisywane jako `.pcap` w katalogu `PCAP/` w głównym katalogu
 repozytorium. Katalog jest tworzony automatycznie i ignorowany przez Git,
@@ -123,19 +128,31 @@ PacketScope nie nakłada limitu czasu na sesję. Zatrzymaj ją przyciskiem
 **Stop capture and analyze**. Po zatrzymaniu pliki pozostają w archiwum i można je
 ponownie analizować w dashboardzie: wybierz jeden lub kilka plików z listy i
 kliknij **Analyze selected captures**. Pliki są analizowane chronologicznie.
-Limit analizy w monitorze i archiwum domyślnie wynosi 1 000 000 pakietów i
-można go zwiększyć do 10 000 000. Osiągnięcie limitu zgłasza błąd, ale nie
-usuwa ani nie modyfikuje zarchiwizowanych plików. Limit ten dotyczy analizy,
-nie czasu ani długości przechwytywania.
+Limit analizy w monitorze i archiwum domyślnie wynosi 1 000 000 pakietów i można go zwiększyć do 10 000 000.
+Przekroczenie limitu w analizie końcowej lub archiwalnej zgłasza błąd, ale nie
+usuwa ani nie modyfikuje zarchiwizowanych plików. Limit dotyczy analizy, nie
+czasu ani długości przechwytywania.
+
+Monitor używa TShark do jednoczesnego zapisu obrotowych plików PCAP i
+strumieniowego przekazywania metadanych pakietów do detekcji. TShark korzysta
+z tego samego mechanizmu przechwytywania Wiresharka (`dumpcap`); nie omija
+uprawnień systemowych. Dla detekcji na żywo obowiązuje limit z formularza
+przechwytywania (domyślnie 1 000 000 rekordów, maksymalnie 10 000 000).
+Po osiągnięciu limitu przechwytywanie trwa dalej, ale alerty na żywo są
+wstrzymane; po zatrzymaniu końcowa analiza zgłosi przekroczenie limitu, a PCAP
+pozostaną dostępne do analizy po zwiększeniu limitu lub wybraniu mniejszego
+zestawu.
 
 Monitor nie włącza trybu promiscuous ani monitor mode i nie wybiera
 automatycznie wszystkich interfejsów. Nie uruchamiaj monitorowania sieci lub
 urządzeń, których nie jesteś upoważniony sprawdzać.
 
-Jeśli `dumpcap` nie jest w `PATH`, wskaż jego ścieżkę przed uruchomieniem:
+Jeśli `dumpcap` lub TShark nie są w `PATH`, można wskazać ich ścieżki przed
+uruchomieniem:
 
 ```sh
 export PACKETSCOPE_DUMPCAP=/usr/bin/dumpcap
+export PACKETSCOPE_TSHARK=/usr/bin/tshark
 ```
 
 ## 6. Parser i testy

@@ -19,10 +19,13 @@ from .live_capture import (
     list_capture_interfaces,
     start_live_capture,
 )
-from .models import PacketRecord
+from .live_alerts import LiveAlertProcessor, LiveAlertSnapshot
+from .models import CaptureTimestamp, PacketRecord
 from .parser import ParserError, RustPcapParser
+from .rules import RuleAlert
 from .signatures import (
     DEFAULT_HOME_NETWORKS_TEXT,
+    SignatureAlert,
     SignatureAlertLimitError,
     SignatureRuleError,
     default_home_networks,
@@ -45,7 +48,8 @@ def main() -> None:
     st.warning(
         "Captures are retained as PCAP files in the local PCAP folder (maximum "
         "10 GB). The oldest files are removed when more space is needed. "
-        "Captured packet data is limited to 256 bytes per packet. Alerts appear "
+        "Captured packet data is limited to 256 bytes per packet. Detection "
+        "alerts are shown while capture is running; the full analysis appears "
         "after capture stops."
     )
     try:
@@ -118,15 +122,15 @@ def main() -> None:
             )
             max_records = int(
                 st.number_input(
-                    "Maximum packets to analyze after stopping",
+                    "Maximum packets for live and final analysis",
                     min_value=1,
                     max_value=MAX_LIVE_ANALYSIS_RECORDS,
                     value=DEFAULT_MAX_RECORDS,
                     step=100_000,
                     help=(
-                        "Capture files are retained even if analysis reaches this "
-                        "limit. Analyze smaller archive selections or raise the "
-                        "limit for longer sessions."
+                        "Live alert processing pauses at this limit, but capture "
+                        "continues. Final analysis uses the same limit; archived "
+                        "files remain available for smaller selections."
                     ),
                 )
             )
@@ -150,9 +154,16 @@ def main() -> None:
             st.session_state.pop("live_capture_name", None)
             st.session_state.pop("live_capture_error", None)
             try:
+                alert_processor = LiveAlertProcessor(
+                    rules=capture_rules,
+                    signature_rules=signature_rules,
+                    home_networks=home_networks,
+                    max_records=max_records,
+                )
                 session = start_live_capture(
                     interface_name,
                     port,
+                    alert_processor=alert_processor,
                 )
                 st.session_state["capture_rules"] = capture_rules
                 st.session_state["signature_rules"] = signature_rules
@@ -190,9 +201,99 @@ def _capture_status_fragment() -> None:
         f"Capturing on {capture.interface.name}; "
         f"{capture.seconds_elapsed} second(s) elapsed."
     )
+    snapshot = capture.alert_snapshot
+    if snapshot is not None:
+        _render_live_alerts(snapshot)
     if st.button("Stop capture and analyze", type="primary"):
         _finish_capture(capture)
         st.rerun()
+
+
+def _render_live_alerts(snapshot: LiveAlertSnapshot) -> None:
+    st.subheader(f"Live alerts ({snapshot.total_alert_count:,})")
+    st.caption(
+        f"Analyzed {snapshot.processed_records:,} packet record(s); "
+        "showing the latest 10 of 100 retained alerts."
+    )
+    for warning in snapshot.warnings:
+        st.warning(warning)
+    if not snapshot.alerts:
+        st.info("No configured detection thresholds have been reached yet.")
+        return
+
+    for index, alert in enumerate(reversed(snapshot.alerts[-10:]), start=1):
+        details: dict[str, str | int]
+        if isinstance(alert, SignatureAlert):
+            record = alert.record
+            label = f"SID {alert.rule.sid}: {alert.rule.message}"
+            details = {
+                "Source": f"{record.source_ip}:{record.source_port}",
+                "Destination": f"{record.destination_ip}:{record.destination_port}",
+                "Timestamp": _live_timestamp(record.timestamp),
+                "Classification": alert.rule.classtype,
+            }
+            evidence = (record,)
+        elif isinstance(alert, RuleAlert):
+            label = f"Custom rule: {alert.rule_name}"
+            details = {
+                "Source": str(alert.source_ip),
+                "Destination": (
+                    str(alert.destination_ip)
+                    if alert.destination_ip is not None
+                    else "Multiple destinations"
+                ),
+                "Window": f"{alert.window_seconds} seconds",
+                "Observed": alert.observed_count,
+                "End": _live_timestamp(alert.end_timestamp),
+            }
+            evidence = alert.evidence
+        else:
+            label = (
+                "TCP port scan"
+                if alert.rule == "tcp_port_scan"
+                else "Unusual connection rate"
+            )
+            details = {
+                "Source": str(alert.source_ip),
+                "Destination": (
+                    str(alert.destination_ip)
+                    if alert.destination_ip is not None
+                    else "Multiple destinations"
+                ),
+                "Window": f"{alert.window_seconds} seconds",
+                "Observed": alert.observed_count,
+                "End": _live_timestamp(alert.end_timestamp),
+            }
+            if alert.observed_ports:
+                details["Ports"] = ", ".join(map(str, alert.observed_ports))
+            if alert.distinct_destination_count is not None:
+                details["Distinct destinations"] = alert.distinct_destination_count
+            evidence = alert.evidence
+
+        with st.expander(f"{index}. {label}", expanded=index == 1):
+            st.write(details)
+            st.caption("Packet evidence (first 20 records):")
+            st.dataframe(
+                [
+                    {
+                        "Timestamp": _live_timestamp(record.timestamp),
+                        "Source": str(record.source_ip),
+                        "Source port": record.source_port,
+                        "Destination": str(record.destination_ip),
+                        "Destination port": record.destination_port,
+                        "Protocol": record.protocol,
+                    }
+                    for record in evidence[:20]
+                ],
+                hide_index=True,
+                width="stretch",
+            )
+
+
+def _live_timestamp(timestamp: CaptureTimestamp | None) -> str:
+    if timestamp is None:
+        return "Unavailable"
+    return f"{timestamp.seconds}.{timestamp.nanoseconds:09d}"
 
 
 def _finish_capture(capture: LiveCaptureSession) -> None:

@@ -154,8 +154,14 @@ class RuleAlert:
 
 
 class CaptureRuleEngine:
-    def __init__(self, rules: Iterable[CaptureRule] = ()) -> None:
+    def __init__(
+        self,
+        rules: Iterable[CaptureRule] = (),
+        *,
+        retain_alerts: bool = True,
+    ) -> None:
         self._rules = tuple(rules)
+        self._retain_alerts = retain_alerts
         validate_unique_rule_names(self._rules)
         self._windows: dict[
             tuple[int, IpAddress], deque[tuple[int, PacketRecord]]
@@ -167,10 +173,11 @@ class CaptureRuleEngine:
     def alerts(self) -> tuple[RuleAlert, ...]:
         return tuple(self._alerts)
 
-    def observe(self, record: PacketRecord) -> None:
+    def observe(self, record: PacketRecord) -> tuple[RuleAlert, ...]:
         if record.timestamp is None:
-            return
+            return ()
         current_time = _timestamp_nanoseconds(record.timestamp)
+        alerts: list[RuleAlert] = []
         for rule_index, rule in enumerate(self._rules):
             if not _matches(rule, record):
                 continue
@@ -188,22 +195,24 @@ class CaptureRuleEngine:
 
             evidence = tuple(packet for _, packet in window)
             destinations = {packet.destination_ip for packet in evidence}
-            self._alerts.append(
-                RuleAlert(
-                    rule_name=rule.name,
-                    source_ip=record.source_ip,
-                    destination_ip=(
-                        next(iter(destinations)) if len(destinations) == 1 else None
-                    ),
-                    start_timestamp=_timestamp_from_nanoseconds(window[0][0]),
-                    end_timestamp=record.timestamp,
-                    window_seconds=rule.window_seconds,
-                    observed_count=len(evidence),
-                    evidence=evidence,
-                )
+            alert = RuleAlert(
+                rule_name=rule.name,
+                source_ip=record.source_ip,
+                destination_ip=(
+                    next(iter(destinations)) if len(destinations) == 1 else None
+                ),
+                start_timestamp=_timestamp_from_nanoseconds(window[0][0]),
+                end_timestamp=record.timestamp,
+                window_seconds=rule.window_seconds,
+                observed_count=len(evidence),
+                evidence=evidence,
             )
+            if self._retain_alerts:
+                self._alerts.append(alert)
+            alerts.append(alert)
             self._fired.add(key)
             del self._windows[key]
+        return tuple(alerts)
 
 
 def load_rules_json(payload: bytes | str) -> tuple[CaptureRule, ...]:

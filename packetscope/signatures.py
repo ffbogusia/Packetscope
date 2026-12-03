@@ -255,8 +255,11 @@ class SignatureRuleEngine:
         self,
         rules: Iterable[SignatureRule] = (),
         home_networks: Iterable[IPv4Network | IPv6Network] | None = None,
+        *,
+        retain_alerts: bool = True,
     ) -> None:
         self._rules = tuple(rules)
+        self._retain_alerts = retain_alerts
         self._home_networks = tuple(
             home_networks
             if home_networks is not None
@@ -266,24 +269,31 @@ class SignatureRuleEngine:
             tuple[int, IpAddress], deque[int]
         ] = defaultdict(deque)
         self._alerts: list[SignatureAlert] = []
+        self._alert_count = 0
 
     @property
     def alerts(self) -> tuple[SignatureAlert, ...]:
         return tuple(self._alerts)
 
-    def observe(self, record: PacketRecord) -> None:
+    def observe(self, record: PacketRecord) -> tuple[SignatureAlert, ...]:
         if record.http_uri is None:
-            return
+            return ()
+        alerts: list[SignatureAlert] = []
         for rule in self._rules:
             if not _matches(rule, record, self._home_networks):
                 continue
             if not self._within_threshold(rule, record):
                 continue
-            if len(self._alerts) >= MAX_SIGNATURE_ALERTS:
+            if self._alert_count >= MAX_SIGNATURE_ALERTS:
                 raise SignatureAlertLimitError(
                     f"signature matching exceeded the {MAX_SIGNATURE_ALERTS:,}-alert limit"
                 )
-            self._alerts.append(SignatureAlert(rule=rule, record=record))
+            alert = SignatureAlert(rule=rule, record=record)
+            if self._retain_alerts:
+                self._alerts.append(alert)
+            alerts.append(alert)
+            self._alert_count += 1
+        return tuple(alerts)
 
     def _within_threshold(self, rule: SignatureRule, record: PacketRecord) -> bool:
         if rule.threshold is None or record.timestamp is None:

@@ -175,8 +175,11 @@ to bound result size.
   10,000,000 in the live dashboard. Retained archive files can be selected and
   reanalyzed one or more at a time in chronological order. Each packet is
   still limited to 256 captured bytes.
-- Live alerts are evaluated after capture stops; real-time streaming alerts
-  are not included.
+- Built-in detections, custom rules, and supported HTTP signatures are evaluated
+  from TShark's packet metadata stream and displayed while capture is active.
+  The full traffic summary is computed after capture stops. Live alert
+  processing uses the configured packet-record limit; capture and archival
+  continue if that analysis limit is reached.
 - HTTP URI signatures inspect only cleartext HTTP/1 request lines found within
   one packet. They do not detect encrypted HTTPS or requests split across TCP
   segments.
