@@ -122,6 +122,12 @@ packet objects. The minimum shared contract is:
 - `protocol`
 - `tcp_flags` (optional for non-TCP records)
 
+The Rust parser serializes `timestamp` as seconds plus nanoseconds. It can be
+`null` for PCAPNG Simple Packet Blocks, which do not store timestamps; ports
+are `null` when the packet does not expose a TCP/UDP transport header. The
+parser also emits `protocol_number`. These serialization details are
+provisional until the shared model is approved under Issue #5.
+
 ## Scope boundaries
 
 - Analysis is offline and operates only on supplied PCAP/PCAPNG files.

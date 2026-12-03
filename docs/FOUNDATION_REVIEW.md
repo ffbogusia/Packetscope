@@ -26,9 +26,10 @@ configuration, or a GitHub Actions workflow. The proposed stack names Python
 3.13, Streamlit, pytest, Docker, and GitHub Actions, but those tools are not
 configured in the repository.
 
-The parser library and normalized data models have not been selected or
-specified as implementation contracts. The architecture in the project
-context is a conceptual pipeline, not a set of implemented modules.
+The Rust parser CLI now reads PCAP/PCAPNG and emits a provisional JSON Lines
+record. The Python analysis and dashboard layers are not implemented or
+connected to the CLI. The serialized record contract still needs joint review.
+The architecture is therefore only partially implemented.
 
 ## Risks and constraints
 
@@ -45,12 +46,12 @@ context is a conceptual pipeline, not a set of implemented modules.
 
 1. Both developers review and approve the proposed scenarios, fields, and
    thresholds in `MVP_SCOPE.md` (Issue #1).
-2. Select a PCAP/PCAPNG parsing approach that provides the agreed fields
-   (Issue #4).
-3. Define shared normalized records and alert contracts (Issue #5).
+2. Review the Rust parser and verify its supported fields and input behavior
+   against synthetic fixtures (Issue #4).
+3. Jointly approve the JSON Lines record and alert contracts (Issue #5).
 4. Establish a minimal Python project and test setup, then add CI (Issue #6).
-5. Implement parsing and detections with synthetic suspicious and benign
-   fixtures before building the dashboard.
+5. Integrate the Rust CLI with Python and add detection tests using synthetic
+   suspicious and benign traffic before building the dashboard.
 
 This is a suggested order, not a binding architecture. In particular, the
 team may choose to add CI earlier so subsequent work is checked automatically.

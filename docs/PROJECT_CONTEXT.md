@@ -15,10 +15,12 @@ Build an open-source Python application for offline PCAP/PCAPNG analysis, networ
 - Provide a Streamlit dashboard.
 
 ## Proposed stack
-Python 3.13, Streamlit, pytest, Docker and GitHub Actions. Packet parsing library to be selected jointly.
+Python 3.13, Streamlit, pytest, Docker, GitHub Actions, and a Rust 1.83+
+offline parser CLI that emits JSON Lines.
 
 ## Architecture
-PCAP file -> validation -> parser -> normalized traffic records -> detection engine -> alerts -> dashboard.
+PCAP file -> Rust validation/parser -> JSON Lines traffic records -> Python
+detection engine -> alerts -> Streamlit dashboard.
 
 ## Collaboration
 Two contributors. Work through GitHub Issues, feature branches, Pull Requests and code review. Both contributors participate in technical decisions.
@@ -29,8 +31,10 @@ Offline analysis only. No live capture or confidential traffic. Use synthetic or
 ## Current status
 Repository and GitHub Project created. The initial MVP scenarios and project
 foundation are documented; the MVP scope still requires approval from both
-developers. The parsing library and data models are not yet finalized.
+developers. A Rust PCAP/PCAPNG parser CLI is implemented as an initial
+component; Python integration and joint approval of its output contract remain
+open.
 
 ## Next step
-Approve the MVP scope, then jointly confirm the parser recommendation and
-define shared data models.
+Approve the MVP scope and JSON Lines record contract, then integrate the Rust
+parser with the Python analysis flow.

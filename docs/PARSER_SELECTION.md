@@ -1,77 +1,75 @@
-# PCAP Parsing Approach
+# Rust PCAP Parser
 
-This document records the options for Issue #4. It proposes a library and
-validation plan; the final selection requires agreement from both developers.
+The parser implementation uses Rust as requested. It is an offline command
+line component, separate from the Python detection and dashboard layers.
 
-## Required capabilities
+## Parsing boundary
 
-The MVP parser must:
+`packetscope-parser` accepts one PCAP or PCAPNG path and writes one normalized
+JSON object per line to standard output. Errors go to standard error and
+produce a non-zero exit status. It does not perform live capture or detection.
 
-- Read PCAP and PCAPNG files offline.
-- Provide timestamps, source and destination IP addresses, transport protocol,
-  ports, and TCP flags where applicable.
-- Support iterative packet processing so a capture need not be loaded fully
-  into memory.
-- Keep parser-specific packet objects behind a parsing boundary. The shared
-  record contract will be finalized in Issue #5.
-- Run on the project's target Python 3.13 runtime.
-- Report invalid or unsupported input explicitly.
+The command-line boundary is intentional: it avoids a native Python extension
+and lets the Python application consume the same JSON Lines contract without
+exposing parser-specific packet types. Calling the binary from Python remains
+an integration task.
 
-## Options considered
+## Rust dependencies
 
-| Option | PCAP / PCAPNG | Runtime and Python notes | License | Assessment |
-| --- | --- | --- | --- | --- |
-| **dpkt** | Has separate PCAP and PCAPNG reader modules; supports direct packet parsing. | Small Python library. Its published PyPI classifiers do not establish Python 3.13 support, so compatibility must be verified in the project environment. | BSD 3-Clause | Closest fit for the MVP's small set of fields, if the Python 3.13 and fixture checks pass. |
-| **Scapy** | Reads PCAP files and provides a PCAPNG reader. | Scapy's PyPI metadata lists Python 3.13. It offers much broader packet manipulation and protocol functionality than this MVP needs. | GPL-2.0-only | Technically capable, but the project should confirm the license is acceptable before adoption. |
-| **PyShark** | Reads capture files through Wireshark's `tshark`. | Requires the external `tshark` executable in addition to the Python package. | MIT | Useful when Wireshark dissector output is required; adds an external runtime not needed for the MVP fields. |
+- [`pcap-parser`](https://docs.rs/pcap-parser/latest/pcap_parser/) reads classic
+  PCAP and PCAPNG, including streaming input and multiple PCAPNG interfaces.
+- [`etherparse`](https://docs.rs/etherparse/latest/etherparse/) extracts
+  Ethernet/Linux cooked/raw IP, IPv4/IPv6, TCP, UDP, and common transport
+  metadata.
+- [`serde`](https://serde.rs/) and
+  [`serde_json`](https://docs.rs/serde_json/latest/serde_json/) serialize the
+  stable output record.
 
-## Recommendation
+The crates use MIT/Apache-2.0-compatible licenses. The parser targets Rust
+1.83 or newer.
 
-Use **dpkt as the first candidate**, behind a small offline parsing adapter.
-The MVP currently needs common network metadata rather than Wireshark's full
-dissector output; dpkt has dedicated PCAP and PCAPNG readers and a permissive
-BSD 3-Clause license.
+## JSON Lines record
 
-This is conditional, not a final dependency decision. Before adopting dpkt,
-verify it on Python 3.13 and against synthetic PCAP and PCAPNG fixtures. If
-that check fails, reassess Scapy and resolve its GPL-2.0-only licensing
-implications before selecting it. Do not add a package dependency until both
-developers agree.
+Each emitted IP packet has this shape:
 
-## Validation required before adoption
+```json
+{
+  "timestamp": { "seconds": 1, "nanoseconds": 500000000 },
+  "source_ip": "192.0.2.10",
+  "destination_ip": "198.51.100.20",
+  "source_port": 40000,
+  "destination_port": 443,
+  "protocol": "tcp",
+  "protocol_number": 6,
+  "tcp_flags": 2
+}
+```
 
-The short compatibility check should cover:
+`timestamp` is `null` for PCAPNG Simple Packet Blocks, which do not carry a
+timestamp. Ports and TCP flags are `null` when the packet does not contain
+those fields. Non-IP packets are skipped. The exact cross-language contract
+remains subject to review under Issue #5.
 
-- PCAP and PCAPNG files with IPv4 and IPv6 TCP/UDP packets.
-- Correct timestamps, addresses, ports, protocol numbers, and TCP flags.
-- PCAPNG interface and timestamp handling relevant to the selected fixtures.
-- Empty, truncated, and unsupported-link-type captures, with explicit errors
-  rather than silent success.
-- Iteration over records without retaining the entire capture in memory.
-- Installation and execution under Python 3.13.
+## Input handling and limits
 
-Fixtures should be synthetic and should include benign as well as suspicious
-traffic. The parser should only extract records; detection thresholds and
-alert construction remain in separate modules.
+- Supported link types are Ethernet, Linux SLL, raw IP, IPv4, IPv6, and
+  loopback.
+- Unsupported link types, malformed packet headers, invalid timestamps, and
+  truncated capture blocks fail explicitly. A packet truncated by snap length
+  can still produce a record if its required headers are present.
+- Input is processed incrementally; one capture block is buffered at a time,
+  with a 16 MiB upper limit.
+- IP fragments are not reassembled. A fragment without a parsed transport
+  header has no ports.
 
-## Approval
+## Validation and follow-up
 
-Both developers should confirm:
-
-- The parser library and its license are acceptable.
-- The required PCAP/PCAPNG behavior is sufficient for the MVP.
-- The Python 3.13 fixture check passes.
-
-Until then, dpkt is a recommendation only and Issue #4 remains open.
+Tests generate synthetic PCAP and PCAPNG data and verify TCP, UDP, IPv6,
+timestamps, and invalid input handling. Before wiring the command into the
+Python application, both developers should review the record contract and
+confirm how Python invokes and reports parser failures.
 
 ## References
 
-- [dpkt project and documentation](https://github.com/kbandla/dpkt)
-- [dpkt PCAP reader source](https://github.com/kbandla/dpkt/blob/master/dpkt/pcap.py)
-- [dpkt PCAPNG reader source](https://github.com/kbandla/dpkt/blob/master/dpkt/pcapng.py)
-- [dpkt PyPI metadata](https://pypi.org/project/dpkt/)
-- [Scapy PCAP reading documentation](https://scapy.readthedocs.io/en/latest/usage.html#reading-pcap-files)
-- [Scapy PCAPNG reader API](https://scapy.readthedocs.io/en/latest/api/scapy.utils.html#scapy.utils.PcapNgReader)
-- [Scapy PyPI metadata](https://pypi.org/project/scapy/)
-- [Scapy license](https://github.com/secdev/scapy/blob/master/LICENSE)
-- [PyShark project and requirements](https://github.com/KimiNewt/pyshark)
+- [pcap-parser streaming and format support](https://docs.rs/pcap-parser/latest/pcap_parser/)
+- [etherparse supported packet layers](https://docs.rs/etherparse/latest/etherparse/)
