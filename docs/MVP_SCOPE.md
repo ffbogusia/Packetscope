@@ -1,0 +1,154 @@
+# PacketScope MVP Scope
+
+This document defines the initial scope for the PacketScope MVP. It records
+the proposed detections and packet fields for Issue 1. Values marked as
+initial defaults are proposals and require confirmation from both developers
+before implementation.
+
+## MVP detections
+
+### 1. TCP port scan
+
+#### Purpose
+
+Detect a source host that attempts to contact many destination ports on the
+same target host within a short time window.
+
+#### Detection conditions
+
+An alert is raised when one source IP reaches at least 20 distinct destination
+ports on the same destination IP within 60 seconds. SYN packets should be
+used when TCP flags are available; the record count threshold may also be
+applied to TCP connection-attempt records.
+
+This threshold is an initial default for tuning and is not an established
+project constant.
+
+#### Required packet fields
+
+| Field | Purpose |
+| --- | --- |
+| timestamp | Place records in a time window |
+| source IP | Identify the scanning host |
+| destination IP | Identify the scanned host |
+| source port | Preserve normalized flow context |
+| destination port | Count distinct contacted ports |
+| transport protocol | Limit the detection to TCP |
+| TCP flags | Prefer SYN connection attempts |
+
+#### Expected alert
+
+The alert should contain the source IP, destination IP, time window, number of
+distinct destination ports, and packet evidence references.
+
+Example:
+
+```text
+TCP port scan
+Source: 192.0.2.10
+Destination: 198.51.100.20
+Ports observed: 22, 80, 443, 8080
+Window: 60 seconds
+```
+
+#### False-positive risks
+
+- Network monitoring, vulnerability assessment, or approved discovery scans
+- Application clients opening several ports in parallel
+- Packet-loss or capture gaps that hide SYN/ACK packets
+- NAT or shared hosts representing many users as one source IP
+
+### 2. Unusual connection rate
+
+#### Purpose
+
+Detect a source host that creates an unusually high number of connection
+records in a short time window.
+
+#### Detection conditions
+
+An alert is raised when one source IP creates at least 100 connection records
+within 10 seconds. The initial implementation should be configurable and may
+distinguish TCP and UDP records if the selected parser retains protocol
+information.
+
+This threshold is an initial default for tuning and is not an established
+project constant.
+
+#### Required packet fields
+
+| Field | Purpose |
+| --- | --- |
+| timestamp | Place records in a time window |
+| source IP | Identify the active host |
+| destination IP | Provide evidence context |
+| source port | Distinguish connection records |
+| destination port | Distinguish connection records |
+| transport protocol | Aggregate or filter by protocol |
+
+#### Expected alert
+
+The alert should contain the source IP, destination IPs or destination count,
+time window, connection-record count, and evidence references.
+
+Example:
+
+```text
+Unusual connection rate
+Source: 192.0.2.10
+Connection records: 100
+Window: 10 seconds
+Destinations: 15
+```
+
+#### False-positive risks
+
+- Peer-to-peer or content-delivery traffic
+- Service health checks and monitoring systems
+- Retries or retransmissions that inflate packet counts
+- Bulk transfer, streaming, or load-testing activity
+- DHCP, NAT, or proxy systems aggregating traffic behind one IP
+
+## Shared normalized record
+
+Both detections should consume normalized records rather than parser-specific
+packet objects. The minimum shared contract is:
+
+- `timestamp`
+- `source_ip`
+- `destination_ip`
+- `source_port`
+- `destination_port`
+- `protocol`
+- `tcp_flags` (optional for non-TCP records)
+
+## Scope boundaries
+
+- Analysis is offline and operates only on supplied PCAP/PCAPNG files.
+- No live packet capture is included in the MVP.
+- The MVP does not infer intent or attribute activity to a person.
+- Alerts are evidence-based suggestions, not confirmed compromises.
+- Benign and malicious test cases must cover both detections.
+- Thresholds should be exposed as configuration, not hard-coded into parsing
+  or dashboard code.
+
+## Assumptions and limitations
+
+- A capture may be incomplete and may not include both directions of traffic.
+- Relative timestamps must be converted to a consistent UTC datetime or
+  monotonic capture timestamp.
+- A correct packet parser is required to provide protocol and TCP flag
+  metadata.
+- Visibility is limited to traffic present in the capture.
+- IP addresses and ports alone cannot identify application behavior or intent.
+- NAT, tunneling, fragmentation, and IP spoofing can affect detection accuracy.
+- A default threshold may generate false positives without tuning.
+
+## Approval
+
+The scope is ready for technical review. Before implementation:
+
+- Both developers confirm the two selected scenarios.
+- Both developers agree on the required packet fields.
+- Both developers approve or replace the proposed thresholds.
+- Both developers document any approved assumptions or limitations.

@@ -27,7 +27,10 @@ Two contributors. Work through GitHub Issues, feature branches, Pull Requests an
 Offline analysis only. No live capture or confidential traffic. Use synthetic or authorized test samples. Document detection limitations and false positives.
 
 ## Current status
-Repository and GitHub Project created. First planning Issue opened. Architecture, ownership, parsing library and data models are not yet finalized.
+Repository and GitHub Project created. The initial MVP scenarios and project
+foundation are documented; the MVP scope still requires approval from both
+developers. The parsing library and data models are not yet finalized.
 
 ## Next step
-Jointly define two MVP detection scenarios and their required packet fields.
+Approve the MVP scope, then choose the PCAP parsing approach and define shared
+data models.
