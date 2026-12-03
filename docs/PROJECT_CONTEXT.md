@@ -47,11 +47,12 @@ TCP port scans and unusual connection rates are implemented and covered by
 synthetic suspicious/benign tests. Initial GitHub Actions checks cover Rust
 formatting, tests, Clippy, and Python/Rust integration. A local Streamlit
 dashboard connects upload, parser, summary statistics, and explainable
-detection alerts. Users can also import, create, and export declarative JSON
-rules for offline and post-capture analysis. A separate local live monitor
-uses `dumpcap` with interface, duration, and file-size limits. Actual capture
-depends on the account's existing operating-system permissions. The MVP
-scope, thresholds, and cross-language record/alert contracts still require
+detection alerts. Users can import and create Suricata-style HTTP signatures
+from a supported subset, which run against extracted cleartext HTTP/1 request
+URIs; legacy JSON metadata rules remain available. A separate local live
+monitor uses `dumpcap` with interface, duration, and file-size limits. Actual
+capture depends on the account's existing operating-system permissions. The
+MVP scope, thresholds, and cross-language record/alert contracts still require
 approval from both developers.
 
 ## Next step

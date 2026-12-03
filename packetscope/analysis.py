@@ -1,10 +1,12 @@
 from collections import Counter
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
+from ipaddress import IPv4Network, IPv6Network
 
 from .detections import DetectionAlert, DetectionConfig, DetectionEngine
 from .models import IpAddress, PacketRecord
 from .rules import CaptureRule, CaptureRuleEngine, RuleAlert
+from .signatures import SignatureAlert, SignatureRule, SignatureRuleEngine
 
 
 DEFAULT_SAMPLE_LIMIT = 100
@@ -24,7 +26,7 @@ class CaptureAnalysis:
     top_sources: tuple[tuple[IpAddress, int], ...]
     top_destinations: tuple[tuple[IpAddress, int], ...]
     sample_records: tuple[PacketRecord, ...]
-    alerts: tuple[DetectionAlert | RuleAlert, ...]
+    alerts: tuple[DetectionAlert | RuleAlert | SignatureAlert, ...]
 
 
 def analyze_records(
@@ -32,6 +34,8 @@ def analyze_records(
     config: DetectionConfig | None = None,
     *,
     rules: Iterable[CaptureRule] = (),
+    signature_rules: Iterable[SignatureRule] = (),
+    home_networks: Iterable[IPv4Network | IPv6Network] | None = None,
     sample_limit: int = DEFAULT_SAMPLE_LIMIT,
     max_records: int = DEFAULT_MAX_RECORDS,
 ) -> CaptureAnalysis:
@@ -47,6 +51,7 @@ def analyze_records(
     destination_counts: Counter[IpAddress] = Counter()
     sample_records: list[PacketRecord] = []
     rule_engine = CaptureRuleEngine(rules)
+    signature_engine = SignatureRuleEngine(signature_rules, home_networks)
 
     def observe_records() -> Iterator[PacketRecord]:
         nonlocal record_count
@@ -62,11 +67,13 @@ def analyze_records(
             if len(sample_records) < sample_limit:
                 sample_records.append(record)
             rule_engine.observe(record)
+            signature_engine.observe(record)
             yield record
 
     alerts = (
         *DetectionEngine(config).detect(observe_records()),
         *rule_engine.alerts,
+        *signature_engine.alerts,
     )
     return CaptureAnalysis(
         record_count=record_count,

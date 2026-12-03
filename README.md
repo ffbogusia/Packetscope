@@ -82,34 +82,33 @@ It accepts captures up to 100 MiB and analyzes at most 1,000,000 packet
 records. The summary includes protocol counts, top source/destination
 addresses, a packet sample, and detection alerts with packet evidence.
 
-### Custom capture rules
+### Suricata-style HTTP signatures
 
-The sidebar can import or export a JSON array of metadata rules, or create one
-in the form. A rule can match protocol, source/destination IP, and
-source/destination port. Leaving a filter unset (shown as “All”) matches any
-value. `min_matches` counts matching packet records from one source within
-`window_seconds`; alerts include the matching records as evidence. Rules are
-declarative JSON only and cannot run code. They are applied to the uploaded
-capture or to a live capture after it stops. Imported rules replace the
-current custom rules for the active dashboard session.
+Import a `.rules`/`.txt` file or paste one rule into the sidebar. The parser
+supports a documented subset used by HTTP signatures: `alert http`, `$HOME_NET`
+and `$EXTERNAL_NET`, `->`, `flow: to_server,established`, literal `content`,
+`nocase`, `http_uri`, `msg`, `classtype`, `sid`, `rev`, `reference`, `metadata`,
+and `threshold: type limit, track by_src`. Unsupported options are rejected
+instead of silently ignored. Lines beginning with `#` are comments; in
+particular, `#alert` signatures are disabled and will not be imported as active.
 
-Example:
+`HOME_NET CIDRs` is configurable in the sidebar. The default is private IPv4
+space plus IPv6 unique-local space, and `$EXTERNAL_NET` means addresses outside
+that set. `flow: established` currently uses the TCP ACK flag as a heuristic,
+not full stateful TCP tracking.
 
-```json
-[
-  {
-    "name": "Repeated SSH",
-    "protocol": "tcp",
-    "destination_port": 22,
-    "min_matches": 3,
-    "window_seconds": 60
-  }
-]
-```
+The Rust parser extracts an HTTP/1 request URI only when the request line is
+present in one TCP packet. It does not reassemble TCP streams, parse HTTP/2, or
+decrypt HTTPS, so segmented requests and encrypted traffic will not match.
+The dashboard can download parsed signatures as JSONL and matching alerts as
+JSONL. Alert JSONL includes the extracted URI, which may contain sensitive
+query values; handle it as capture data.
 
-Rule files are limited to 64 KiB and 100 rules. Export rules to preserve them
-between dashboard sessions. The same rules are available in the separate live
-monitor and are evaluated when a capture session stops.
+Rule files are limited to 64 KiB and 100 active signatures. Analysis stops with
+an explicit error if signature matching exceeds 10,000 alerts. The sidebar
+also retains legacy JSON metadata rules for protocol, addresses, ports, and
+record-count thresholds; those do not inspect HTTP content. Rules are applied
+to uploaded captures or after a live session stops.
 
 ## Separate local live monitor
 

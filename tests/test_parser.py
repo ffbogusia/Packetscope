@@ -56,6 +56,18 @@ def test_rust_parser_streams_tcp_and_udp_records(tmp_path: Path) -> None:
     ]
 
 
+def test_rust_parser_extracts_http_request_uri_into_jsonl_record(
+    tmp_path: Path,
+) -> None:
+    capture_path = tmp_path / "http.pcap"
+    capture_path.write_bytes(_pcap_with_http_request())
+
+    records = list(RustPcapParser(RUST_PARSER).iter_records(capture_path))
+
+    assert len(records) == 1
+    assert records[0].http_uri == "/rdxr020304.dat"
+
+
 def test_rust_parser_reports_invalid_capture(tmp_path: Path) -> None:
     capture_path = tmp_path / "invalid.pcap"
     capture_path.write_bytes(b"not a capture")
@@ -162,3 +174,26 @@ def _pcap_with_tcp_syn_and_udp() -> bytes:
     tcp_header = struct.pack("<IIII", 1, 500_000, len(tcp_frame), len(tcp_frame))
     udp_header = struct.pack("<IIII", 2, 0, len(udp_frame), len(udp_frame))
     return global_header + tcp_header + tcp_frame + udp_header + udp_frame
+
+
+def _pcap_with_http_request() -> bytes:
+    uri = b"GET /rdxr020304.dat HTTP/1.1\r\nHost: example.com\r\n\r\n"
+    ethernet = bytes.fromhex("000102030405060708090a0b0800")
+    ipv4 = struct.pack(
+        "!BBHHHBBH4s4s",
+        0x45,
+        0,
+        40 + len(uri),
+        1,
+        0,
+        64,
+        6,
+        0,
+        bytes([192, 0, 2, 10]),
+        bytes([198, 51, 100, 20]),
+    )
+    tcp = struct.pack("!HHIIHHHH", 40_000, 80, 1, 0, 0x5010, 8192, 0, 0)
+    frame = ethernet + ipv4 + tcp + uri
+    global_header = struct.pack("<IHHIIII", 0xA1B2C3D4, 2, 4, 0, 0, 65_535, 1)
+    packet_header = struct.pack("<IIII", 1, 0, len(frame), len(frame))
+    return global_header + packet_header + frame

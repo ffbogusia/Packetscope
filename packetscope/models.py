@@ -22,6 +22,7 @@ class PacketRecord:
     protocol: str
     protocol_number: int
     tcp_flags: int | None
+    http_uri: str | None = None
 
     @classmethod
     def from_json_value(cls, payload: object) -> "PacketRecord":
@@ -52,6 +53,13 @@ class PacketRecord:
 
         protocol_number = _integer(payload, "protocol_number", 0, 255)
         tcp_flags = _optional_integer(payload, "tcp_flags", 0, 0x1FF)
+        http_uri = payload.get("http_uri")
+        if http_uri is not None and (
+            not isinstance(http_uri, str) or len(http_uri) > 4_096
+        ):
+            raise ValueError(
+                "http_uri must be a string of at most 4096 characters or null"
+            )
 
         if (source_port is None) != (destination_port is None):
             raise ValueError("source_port and destination_port must both be null or set")
@@ -67,6 +75,7 @@ class PacketRecord:
             protocol=protocol,
             protocol_number=protocol_number,
             tcp_flags=tcp_flags,
+            http_uri=http_uri,
         )
 
 

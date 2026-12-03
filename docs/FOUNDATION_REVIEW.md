@@ -24,7 +24,10 @@ The repository now contains a minimal Python package targeting 3.13, a Rust
 CLI adapter, synthetic integration tests, and GitHub Actions checks for both
 languages.
 The Streamlit dashboard now connects the parser, analysis summary, built-in
-detections, and user-authored JSON rules. Sample capture fixtures and Docker
+detections, legacy JSON metadata rules, and a supported subset of
+Suricata-style HTTP signatures. The Rust parser extracts request URIs from
+single-packet HTTP/1 request lines; it does not reassemble TCP streams. Sample
+capture fixtures and Docker
 configuration are not implemented. A separate live-monitor dashboard captures
 one selected local interface with `dumpcap`, requesting non-promiscuous mode;
 it uses the host account's existing capture permissions and cannot undo a

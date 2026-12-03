@@ -27,6 +27,8 @@ pub struct PacketRecord {
     pub protocol: String,
     pub protocol_number: u8,
     pub tcp_flags: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub http_uri: Option<String>,
 }
 
 #[derive(Debug)]
@@ -256,7 +258,7 @@ fn parse_packet(bytes: &[u8], linktype: Linktype) -> Result<Option<PacketRecord>
         NetSlice::Arp(_) => return Ok(None),
     };
 
-    let (protocol, protocol_number, source_port, destination_port, tcp_flags) =
+    let (protocol, protocol_number, source_port, destination_port, tcp_flags, http_uri) =
         match packet.transport.as_ref() {
             Some(TransportSlice::Tcp(tcp)) => {
                 let header = tcp.slice();
@@ -267,6 +269,7 @@ fn parse_packet(bytes: &[u8], linktype: Linktype) -> Result<Option<PacketRecord>
                     Some(tcp.source_port()),
                     Some(tcp.destination_port()),
                     Some(flags),
+                    parse_http_uri(tcp.payload()),
                 )
             }
             Some(TransportSlice::Udp(udp)) => (
@@ -275,11 +278,19 @@ fn parse_packet(bytes: &[u8], linktype: Linktype) -> Result<Option<PacketRecord>
                 Some(udp.source_port()),
                 Some(udp.destination_port()),
                 None,
+                None,
             ),
-            Some(TransportSlice::Icmpv4(_)) => ("icmp".to_owned(), 1, None, None, None),
-            Some(TransportSlice::Icmpv6(_)) => ("icmpv6".to_owned(), 58, None, None, None),
-            Some(TransportSlice::Igmp(_)) => ("igmp".to_owned(), 2, None, None, None),
-            None => (format!("ip-{ip_protocol}"), ip_protocol, None, None, None),
+            Some(TransportSlice::Icmpv4(_)) => ("icmp".to_owned(), 1, None, None, None, None),
+            Some(TransportSlice::Icmpv6(_)) => ("icmpv6".to_owned(), 58, None, None, None, None),
+            Some(TransportSlice::Igmp(_)) => ("igmp".to_owned(), 2, None, None, None, None),
+            None => (
+                format!("ip-{ip_protocol}"),
+                ip_protocol,
+                None,
+                None,
+                None,
+                None,
+            ),
         };
 
     Ok(Some(PacketRecord {
@@ -291,7 +302,38 @@ fn parse_packet(bytes: &[u8], linktype: Linktype) -> Result<Option<PacketRecord>
         protocol,
         protocol_number,
         tcp_flags,
+        http_uri,
     }))
+}
+
+fn parse_http_uri(payload: &[u8]) -> Option<String> {
+    const MAX_REQUEST_LINE_LENGTH: usize = 8 * 1024;
+    const MAX_URI_LENGTH: usize = 4 * 1024;
+
+    let line_end = payload
+        .iter()
+        .take(MAX_REQUEST_LINE_LENGTH)
+        .position(|byte| *byte == b'\n')?;
+    let request_line = payload[..line_end]
+        .strip_suffix(b"\r")
+        .unwrap_or(&payload[..line_end]);
+    let request_line = std::str::from_utf8(request_line).ok()?;
+    let mut fields = request_line.split_ascii_whitespace();
+    let method = fields.next()?;
+    let uri = fields.next()?;
+    let version = fields.next()?;
+
+    if fields.next().is_some()
+        || !method
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&byte))
+        || !matches!(version, "HTTP/1.0" | "HTTP/1.1")
+        || uri.len() > MAX_URI_LENGTH
+        || !uri.bytes().all(|byte| byte.is_ascii_graphic())
+    {
+        return None;
+    }
+    Some(uri.to_owned())
 }
 
 fn tcp_flags(header: &[u8]) -> u16 {
@@ -362,6 +404,28 @@ mod tests {
         assert_eq!(records[0].destination_port, Some(443));
         assert_eq!(records[0].protocol, "tcp");
         assert_eq!(records[0].tcp_flags, Some(0x02));
+    }
+
+    #[test]
+    fn extracts_http_uri_from_a_single_tcp_payload() {
+        let uri = b"GET /rdxr020304.dat HTTP/1.1\r\nHost: example.com\r\n\r\n";
+        let mut frame = ethernet_ipv4_tcp(0x10);
+        frame[16..18].copy_from_slice(&((40 + uri.len()) as u16).to_be_bytes());
+        frame.extend_from_slice(uri);
+        let capture = classic_pcap(&frame, 1, 0);
+
+        let records = parse_bytes(capture).unwrap();
+
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].http_uri.as_deref(), Some("/rdxr020304.dat"));
+    }
+
+    #[test]
+    fn extracts_uri_from_standard_extension_http_methods() {
+        assert_eq!(
+            parse_http_uri(b"M-SEARCH /device HTTP/1.1\r\n"),
+            Some("/device".to_owned())
+        );
     }
 
     #[test]

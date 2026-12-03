@@ -24,6 +24,16 @@ from .rules import (
     dump_rules_json,
     load_rules_json,
 )
+from .signatures import (
+    DEFAULT_HOME_NETWORKS_TEXT,
+    SignatureAlert,
+    SignatureAlertLimitError,
+    SignatureRuleError,
+    parse_home_networks,
+    parse_signature_rules,
+    signature_alerts_jsonl,
+    signature_rules_jsonl,
+)
 
 
 MAX_CAPTURE_BYTES = 100 * 1024 * 1024
@@ -42,6 +52,15 @@ def main() -> None:
         "application; no live traffic is collected."
     )
     capture_rules = render_rule_manager()
+    signature_rules = tuple(st.session_state.get("signature_rules", ()))
+    home_network_text = st.session_state.get(
+        "home-networks-input", DEFAULT_HOME_NETWORKS_TEXT
+    )
+    try:
+        home_networks = parse_home_networks(home_network_text)
+    except SignatureRuleError as error:
+        home_networks = None
+        st.sidebar.error(f"Invalid HOME_NET: {error}")
 
     with st.form("capture-analysis"):
         uploaded_file = st.file_uploader(
@@ -86,7 +105,9 @@ def main() -> None:
     if submitted:
         st.session_state.pop("capture_analysis", None)
         st.session_state.pop("capture_name", None)
-        if uploaded_file is None:
+        if home_networks is None:
+            st.error("Correct the HOME_NET CIDRs before analyzing a capture.")
+        elif uploaded_file is None:
             st.error("Choose a capture file before starting analysis.")
         elif uploaded_file.size > MAX_CAPTURE_BYTES:
             st.error(
@@ -123,11 +144,19 @@ def main() -> None:
                                 RustPcapParser(executable).iter_records(capture_path),
                                 config,
                                 rules=capture_rules,
+                                signature_rules=signature_rules,
+                                home_networks=home_networks,
                                 max_records=DEFAULT_MAX_RECORDS,
                             )
                     st.session_state["capture_analysis"] = analysis
                     st.session_state["capture_name"] = uploaded_file.name
-                except (AnalysisLimitError, OSError, ParserError, ValueError) as error:
+                except (
+                    AnalysisLimitError,
+                    OSError,
+                    ParserError,
+                    SignatureAlertLimitError,
+                    ValueError,
+                ) as error:
                     st.error(f"Analysis failed: {error}")
 
     analysis = st.session_state.get("capture_analysis")
@@ -138,13 +167,115 @@ def main() -> None:
 def render_rule_manager() -> tuple[CaptureRule, ...]:
     if "capture_rules" not in st.session_state:
         st.session_state["capture_rules"] = ()
+    if "signature_rules" not in st.session_state:
+        st.session_state["signature_rules"] = ()
 
     with st.sidebar:
         st.header("Custom PCAP rules")
         st.caption(
-            "Rules match packet metadata and cannot run code. “All ports” means "
-            "no port filter."
+            "Suricata-style HTTP signatures are supported for cleartext HTTP/1 "
+            "requests visible in one packet. HTTPS and TCP stream reassembly are "
+            "not supported."
         )
+        with st.form("import-suricata-rules"):
+            signature_file = st.file_uploader(
+                "Upload Suricata rules",
+                type=["rules", "txt"],
+                key="suricata-rule-file",
+            )
+            signature_import_submitted = st.form_submit_button("Import signatures")
+
+        if signature_import_submitted:
+            if signature_file is None:
+                st.error("Choose a .rules or .txt file to import.")
+            elif signature_file.size > MAX_RULE_FILE_SIZE_BYTES:
+                st.error(
+                    f"Rule files are limited to {MAX_RULE_FILE_SIZE_BYTES} bytes."
+                )
+            else:
+                try:
+                    imported_signatures = parse_signature_rules(
+                        signature_file.getvalue()
+                    )
+                    st.session_state["signature_rules"] = imported_signatures
+                    if imported_signatures:
+                        st.success(
+                            f"Imported {len(imported_signatures)} active signature(s)."
+                        )
+                    else:
+                        st.warning(
+                            "No active signatures found. Lines beginning with #, "
+                            "including #alert, are comments and remain disabled."
+                        )
+                except SignatureRuleError as error:
+                    st.error(f"Could not import signatures: {error}")
+
+        with st.expander("Write or paste a Suricata-style rule"):
+            with st.form("create-suricata-rule"):
+                signature_text = st.text_area(
+                    "Rule",
+                    placeholder=(
+                        'alert http $HOME_NET any -> $EXTERNAL_NET any '
+                        '(msg:"Example"; content:"/path"; nocase; http_uri; '
+                        "sid:1000001; rev:1;)"
+                    ),
+                    max_chars=16_384,
+                    key="new-signature-text",
+                )
+                signature_create_submitted = st.form_submit_button("Add signature")
+
+        if signature_create_submitted:
+            try:
+                new_signatures = parse_signature_rules(signature_text)
+                if not new_signatures:
+                    raise SignatureRuleError(
+                        "enter an active rule; lines beginning with # are comments"
+                    )
+                current_signatures = tuple(st.session_state["signature_rules"])
+                existing_sids = {rule.sid for rule in current_signatures}
+                duplicate_sids = existing_sids.intersection(
+                    rule.sid for rule in new_signatures
+                )
+                if duplicate_sids:
+                    raise SignatureRuleError(
+                        f"SID {min(duplicate_sids)} is already loaded"
+                    )
+                if len(current_signatures) + len(new_signatures) > MAX_CUSTOM_RULES:
+                    raise SignatureRuleError(
+                        f"you can define at most {MAX_CUSTOM_RULES} signatures"
+                    )
+                st.session_state["signature_rules"] = (
+                    *current_signatures,
+                    *new_signatures,
+                )
+                st.success(f"Added {len(new_signatures)} signature(s).")
+            except SignatureRuleError as error:
+                st.error(f"Could not create signature: {error}")
+
+        signature_rules = tuple(st.session_state["signature_rules"])
+        if signature_rules:
+            st.subheader(f"Active signatures ({len(signature_rules)})")
+            for rule in signature_rules:
+                st.caption(f"SID {rule.sid}: {rule.message}")
+            st.download_button(
+                "Download parsed rules JSONL",
+                data=signature_rules_jsonl(signature_rules),
+                file_name="packetscope-signatures.jsonl",
+                mime="application/x-ndjson",
+            )
+
+        st.text_input(
+            "HOME_NET CIDRs",
+            value=DEFAULT_HOME_NETWORKS_TEXT,
+            key="home-networks-input",
+            help="Comma-separated networks used to resolve $HOME_NET and $EXTERNAL_NET.",
+        )
+        st.caption(
+            "Default HOME_NET covers private IPv4 networks and IPv6 unique-local "
+            "addresses. EXTERNAL_NET is the complement."
+        )
+
+        st.subheader("Metadata-only rules (legacy JSON)")
         with st.form("import-capture-rules"):
             rule_file = st.file_uploader(
                 "Upload rules JSON",
@@ -374,26 +505,68 @@ def render_analysis(capture_name: str, analysis: CaptureAnalysis) -> None:
     st.subheader("Detection alerts")
     if not analysis.alerts:
         st.info("No configured detection thresholds were reached.")
+    signature_alerts = tuple(
+        alert for alert in analysis.alerts if isinstance(alert, SignatureAlert)
+    )
+    if signature_alerts:
+        st.download_button(
+            "Download signature alerts JSONL",
+            data=signature_alerts_jsonl(signature_alerts),
+            file_name="packetscope-alerts.jsonl",
+            mime="application/x-ndjson",
+        )
     for index, alert in enumerate(analysis.alerts, start=1):
+        if isinstance(alert, SignatureAlert):
+            alert_source = alert.record.source_ip
+            alert_count = 1
+            label = f"SID {alert.rule.sid}: {alert.rule.message}"
+        else:
+            alert_source = alert.source_ip
+            alert_count = alert.observed_count
+            label = _alert_label(alert)
         with st.expander(
-            f"{index}. {_alert_label(alert)} — {alert.source_ip} "
-            f"({alert.observed_count:,} observed)"
+            f"{index}. {label} — {alert_source} ({alert_count:,} observed)"
         ):
-            st.write(
-                {
-                    "Source": str(alert.source_ip),
-                    "Destination": (
-                        str(alert.destination_ip)
-                        if alert.destination_ip is not None
-                        else "Multiple destinations"
-                    ),
-                    "Window": f"{alert.window_seconds} seconds",
-                    "Start": _timestamp_text(alert.start_timestamp),
-                    "End": _timestamp_text(alert.end_timestamp),
-                    "Observed": alert.observed_count,
-                }
-            )
-            if isinstance(alert, DetectionAlert) and alert.observed_ports:
+            if isinstance(alert, SignatureAlert):
+                record = alert.record
+                st.write(
+                    {
+                        "SID": alert.rule.sid,
+                        "Revision": alert.rule.revision,
+                        "Message": alert.rule.message,
+                        "Classification": alert.rule.classtype,
+                        "Matched content": alert.rule.content,
+                        "Source": str(record.source_ip),
+                        "Destination": str(record.destination_ip),
+                        "Destination port": record.destination_port,
+                        "Timestamp": (
+                            _timestamp_text(record.timestamp)
+                            if record.timestamp is not None
+                            else "Unavailable"
+                        ),
+                    }
+                )
+                evidence = (record,)
+            else:
+                st.write(
+                    {
+                        "Source": str(alert.source_ip),
+                        "Destination": (
+                            str(alert.destination_ip)
+                            if alert.destination_ip is not None
+                            else "Multiple destinations"
+                        ),
+                        "Window": f"{alert.window_seconds} seconds",
+                        "Start": _timestamp_text(alert.start_timestamp),
+                        "End": _timestamp_text(alert.end_timestamp),
+                        "Observed": alert.observed_count,
+                    }
+                )
+                evidence = alert.evidence
+            if (
+                isinstance(alert, DetectionAlert)
+                and alert.observed_ports
+            ):
                 st.write(
                     "Destination ports:",
                     ", ".join(map(str, alert.observed_ports)),
@@ -410,7 +583,7 @@ def render_analysis(capture_name: str, analysis: CaptureAnalysis) -> None:
                 st.write("Custom rule:", alert.rule_name)
             st.caption(f"Evidence (showing at most {MAX_EVIDENCE_ROWS} records):")
             st.dataframe(
-                _packet_rows(alert.evidence[:MAX_EVIDENCE_ROWS]),
+                _packet_rows(evidence[:MAX_EVIDENCE_ROWS]),
                 hide_index=True,
                 width="stretch",
             )
@@ -458,7 +631,9 @@ def _timestamp_text(timestamp: CaptureTimestamp) -> str:
     return f"{timestamp.seconds}.{timestamp.nanoseconds:09d}"
 
 
-def _alert_label(alert: DetectionAlert | RuleAlert) -> str:
+def _alert_label(alert: DetectionAlert | RuleAlert | SignatureAlert) -> str:
     if isinstance(alert, RuleAlert):
         return f"Custom rule: {alert.rule_name}"
+    if isinstance(alert, SignatureAlert):
+        return f"SID {alert.rule.sid}: {alert.rule.message}"
     return _RULE_LABELS[alert.rule]

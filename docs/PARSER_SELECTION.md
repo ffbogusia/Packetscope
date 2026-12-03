@@ -42,14 +42,17 @@ Each emitted IP packet has this shape:
   "destination_port": 443,
   "protocol": "tcp",
   "protocol_number": 6,
-  "tcp_flags": 2
+  "tcp_flags": 2,
+  "http_uri": "/rdxr020304.dat"
 }
 ```
 
 `timestamp` is `null` for PCAPNG Simple Packet Blocks, which do not carry a
 timestamp. Ports and TCP flags are `null` when the packet does not contain
-those fields. Non-IP packets are skipped. The exact cross-language contract
-remains subject to review under Issue #5.
+those fields. `http_uri` is optional and appears only when a cleartext HTTP/1.0
+or HTTP/1.1 request line is present in one TCP packet. Non-IP packets are
+skipped. The exact cross-language contract remains subject to review under
+Issue #5.
 
 ## Input handling and limits
 
@@ -62,6 +65,8 @@ remains subject to review under Issue #5.
   with a 16 MiB upper limit.
 - IP fragments are not reassembled. A fragment without a parsed transport
   header has no ports.
+- TCP streams are not reassembled. HTTP request lines split across packets,
+  HTTP/2, and encrypted HTTPS do not produce `http_uri`.
 
 ## Validation and follow-up
 

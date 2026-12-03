@@ -146,6 +146,20 @@ alerts after `min_matches` packet records from one source within
 the current custom rules in the dashboard session. The same rules can also be
 applied after a separate live-capture session ends.
 
+The dashboard also accepts a limited Suricata-style HTTP rule subset:
+`alert http`, `$HOME_NET`/`$EXTERNAL_NET`, `->`,
+`flow: to_server,established`, literal `content`, `nocase`, `http_uri`,
+`sid`/`rev`, metadata/references, and `threshold: type limit, track by_src`.
+Unsupported options fail explicitly. `#alert` lines are comments and remain
+disabled. `HOME_NET` defaults to private IPv4 and IPv6 unique-local ranges but
+can be changed in the dashboard. The parser extracts a request URI only when a
+cleartext HTTP/1 request line is present in one TCP packet; it does not
+reassemble TCP streams, parse HTTP/2, or decrypt HTTPS. `flow: established`
+uses the ACK flag as a heuristic, not stateful TCP tracking. Matching signature
+alerts can be downloaded as JSONL; that export includes the extracted URI.
+Signature matching stops with an explicit error after 10,000 alerts per analysis
+to bound result size.
+
 ## Scope boundaries
 
 - Offline analysis operates on supplied PCAP/PCAPNG files.
@@ -157,6 +171,9 @@ applied after a separate live-capture session ends.
   packet, and store the temporary PCAPNG locally only until analysis finishes.
 - Live alerts are evaluated after capture stops; real-time streaming alerts
   are not included.
+- HTTP URI signatures inspect only cleartext HTTP/1 request lines found within
+  one packet. They do not detect encrypted HTTPS or requests split across TCP
+  segments.
 - The MVP does not infer intent or attribute activity to a person.
 - Alerts are evidence-based suggestions, not confirmed compromises.
 - Benign and malicious test cases must cover both detections.
@@ -178,6 +195,8 @@ applied after a separate live-capture session ends.
   authorized for inspection, and do not select an interface configured to
   monitor other devices. The temporary capture may include packet bytes, even
   though the UI displays metadata only.
+- An alert JSONL export includes HTTP request URIs and may contain sensitive
+  query values. Treat it as capture data and share it only when authorized.
 - IP addresses and ports alone cannot identify application behavior or intent.
 - NAT, tunneling, fragmentation, and IP spoofing can affect detection accuracy.
 - A default threshold may generate false positives without tuning.

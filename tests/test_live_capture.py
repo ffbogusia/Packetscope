@@ -78,7 +78,7 @@ def test_capture_uses_one_non_promiscuous_interface_and_resource_limits(
     capture_path = session.capture_path
     try:
         for _ in range(200):
-            if args_file.is_file():
+            if args_file.is_file() and capture_path.is_file():
                 break
             time.sleep(0.01)
         else:

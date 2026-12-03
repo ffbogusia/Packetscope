@@ -14,6 +14,13 @@ from .live_capture import (
     start_live_capture,
 )
 from .parser import ParserError, RustPcapParser
+from .signatures import (
+    DEFAULT_HOME_NETWORKS_TEXT,
+    SignatureAlertLimitError,
+    SignatureRuleError,
+    default_home_networks,
+    parse_home_networks,
+)
 
 
 def main() -> None:
@@ -32,6 +39,15 @@ def main() -> None:
         "file is removed after analysis. Alerts appear after capture stops."
     )
     capture_rules = render_rule_manager()
+    signature_rules = tuple(st.session_state.get("signature_rules", ()))
+    home_network_text = st.session_state.get(
+        "home-networks-input", DEFAULT_HOME_NETWORKS_TEXT
+    )
+    try:
+        home_networks = parse_home_networks(home_network_text)
+    except SignatureRuleError as error:
+        st.sidebar.error(f"Invalid HOME_NET: {error}")
+        return
 
     active_capture = st.session_state.get("live_capture")
     is_capturing = isinstance(active_capture, LiveCaptureSession)
@@ -108,6 +124,8 @@ def main() -> None:
                     duration_seconds,
                 )
                 st.session_state["capture_rules"] = capture_rules
+                st.session_state["signature_rules"] = signature_rules
+                st.session_state["signature_home_networks"] = home_networks
                 st.session_state["live_capture"] = session
                 st.rerun()
             except LiveCaptureError as error:
@@ -153,12 +171,27 @@ def _finish_capture(capture: LiveCaptureSession) -> None:
             analysis = analyze_records(
                 RustPcapParser(parser_executable).iter_records(capture_path),
                 rules=tuple(st.session_state.get("capture_rules", ())),
+                signature_rules=tuple(
+                    st.session_state.get("signature_rules", ())
+                ),
+                home_networks=tuple(
+                    st.session_state.get(
+                        "signature_home_networks", default_home_networks()
+                    )
+                ),
                 max_records=DEFAULT_MAX_RECORDS,
             )
         st.session_state["live_analysis"] = analysis
         st.session_state["live_capture_name"] = capture_name
         st.session_state.pop("live_capture_error", None)
-    except (AnalysisLimitError, LiveCaptureError, OSError, ParserError, ValueError) as error:
+    except (
+        AnalysisLimitError,
+        LiveCaptureError,
+        OSError,
+        ParserError,
+        SignatureAlertLimitError,
+        ValueError,
+    ) as error:
         st.session_state.pop("live_analysis", None)
         st.session_state.pop("live_capture_name", None)
         st.session_state["live_capture_error"] = f"Live capture analysis failed: {error}"
