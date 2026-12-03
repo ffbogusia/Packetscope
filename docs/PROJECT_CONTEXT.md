@@ -33,10 +33,13 @@ Repository and GitHub Project created. The initial MVP scenarios and project
 foundation are documented; the MVP scope still requires approval from both
 developers. A Rust PCAP/PCAPNG parser CLI is implemented as an initial
 component. A minimal Python 3.13 package now streams and validates its JSONL
-output, with synthetic integration tests. Initial GitHub Actions checks cover
-Rust formatting, tests, Clippy, and Python/Rust integration. The MVP scope and
-cross-language record contract still require approval from both developers.
+output, with synthetic integration tests. Configurable Python detections for
+TCP port scans and unusual connection rates are implemented and covered by
+synthetic suspicious/benign tests. Initial GitHub Actions checks cover Rust
+formatting, tests, Clippy, and Python/Rust integration. The MVP scope,
+thresholds, and cross-language record/alert contracts still require approval
+from both developers.
 
 ## Next step
-Approve the MVP scope and JSON Lines record contract, then implement the
-detection engine with synthetic suspicious and benign traffic tests.
+Review and approve the MVP thresholds and alert contract, then build the
+Streamlit dashboard around the parser and detection engine.

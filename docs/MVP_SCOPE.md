@@ -1,9 +1,9 @@
 # PacketScope MVP Scope
 
 This document defines the initial scope for the PacketScope MVP. It records
-the proposed detections and packet fields for Issue 1. Values marked as
-initial defaults are proposals and require confirmation from both developers
-before implementation.
+the proposed detections and packet fields for Issue 1. Initial thresholds are
+configurable working defaults and still require confirmation from both
+developers.
 
 ## MVP detections
 
@@ -17,9 +17,9 @@ same target host within a short time window.
 #### Detection conditions
 
 An alert is raised when one source IP reaches at least 20 distinct destination
-ports on the same destination IP within 60 seconds. SYN packets should be
-used when TCP flags are available; the record count threshold may also be
-applied to TCP connection-attempt records.
+ports on the same destination IP within 60 seconds. The current detector
+counts TCP packets with SYN set and ACK clear. A record without a timestamp or
+destination port cannot contribute.
 
 This threshold is an initial default for tuning and is not an established
 project constant.
@@ -67,10 +67,10 @@ records in a short time window.
 
 #### Detection conditions
 
-An alert is raised when one source IP creates at least 100 connection records
-within 10 seconds. The initial implementation should be configurable and may
-distinguish TCP and UDP records if the selected parser retains protocol
-information.
+An alert is raised when one source IP produces at least 100 TCP or UDP packet
+records within 10 seconds. The current detector counts packet records, not
+deduplicated flows, so retransmissions may increase the count. Records without
+a timestamp or transport ports cannot contribute.
 
 This threshold is an initial default for tuning and is not an established
 project constant.
@@ -128,6 +128,12 @@ are `null` when the packet does not expose a TCP/UDP transport header. The
 parser also emits `protocol_number`. These serialization details are
 provisional until the shared model is approved under Issue #5.
 
+The current Python detector emits an alert with the triggering source, target
+when applicable, observed count, time window, and packet records used as
+evidence. It emits only the first matching alert per source/target for port
+scans and per source for connection rate in one capture. Input records must be
+ordered by timestamp; records with a null timestamp are ignored.
+
 ## Scope boundaries
 
 - Analysis is offline and operates only on supplied PCAP/PCAPNG files.
@@ -149,10 +155,13 @@ provisional until the shared model is approved under Issue #5.
 - IP addresses and ports alone cannot identify application behavior or intent.
 - NAT, tunneling, fragmentation, and IP spoofing can affect detection accuracy.
 - A default threshold may generate false positives without tuning.
+- Counting connection-rate packet records can count retransmissions and
+  multiple packets from the same flow.
 
 ## Approval
 
-The scope is ready for technical review. Before implementation:
+The initial detection rules are implemented with configurable defaults. Before
+the rules are treated as approved MVP behavior:
 
 - Both developers confirm the two selected scenarios.
 - Both developers agree on the required packet fields.

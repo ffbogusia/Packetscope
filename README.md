@@ -39,6 +39,28 @@ python -m pytest
 
 Only use synthetic or authorized captures.
 
+## MVP detections
+
+The Python detection engine accepts parser records (or any iterable of
+`PacketRecord`) and yields explainable alerts:
+
+```python
+from packetscope import DetectionEngine, RustPcapParser
+
+records = RustPcapParser("path/to/packetscope-parser").iter_records(
+    "path/to/capture.pcap"
+)
+for alert in DetectionEngine().detect(records):
+    print(alert.rule, alert.source_ip, alert.observed_count, alert.evidence)
+```
+
+Default thresholds are the tentative values in `docs/MVP_SCOPE.md` and can be
+overridden with `DetectionConfig`. The detector uses TCP SYN packets without
+ACK for port scans and counts TCP/UDP packet records for connection rate.
+Records without timestamps are ignored; timestamped records must be ordered.
+Only the first alert for each source/target or source is emitted per capture.
+These rules are explainable heuristics, not proof of malicious activity.
+
 ## CI
 
 GitHub Actions checks Rust formatting, tests, and Clippy, builds the parser,

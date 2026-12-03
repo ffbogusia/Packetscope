@@ -27,8 +27,9 @@ The Python detection engine, dashboard, sample capture fixtures, and Docker
 configuration are not implemented.
 
 The Python adapter consumes the Rust parser's provisional JSON Lines record.
-The serialized record contract still needs joint review, and detection behavior
-has not yet been implemented or tested.
+The Python detection engine implements the two proposed MVP heuristics and
+tests both suspicious and benign synthetic traffic. The serialized record and
+alert contracts and detection thresholds still need joint review.
 
 ## Risks and constraints
 
@@ -48,8 +49,8 @@ has not yet been implemented or tested.
 2. Review the Rust parser and verify its supported fields and input behavior
    against synthetic fixtures (Issue #4).
 3. Jointly approve the JSON Lines record and alert contracts (Issue #5).
-4. Implement detection logic and tests using synthetic suspicious and benign
-   traffic.
+4. Jointly approve or tune the implemented detection defaults and alert
+   contract.
 5. Build the dashboard after the detection and alert interfaces stabilize.
 
 This is a suggested order, not a binding architecture. In particular, the

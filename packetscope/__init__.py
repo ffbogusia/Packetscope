@@ -1,3 +1,4 @@
+from .detections import DetectionAlert, DetectionConfig, DetectionEngine
 from .models import CaptureTimestamp, PacketRecord
 from .parser import (
     ParserError,
@@ -9,6 +10,9 @@ from .parser import (
 
 __all__ = [
     "CaptureTimestamp",
+    "DetectionAlert",
+    "DetectionConfig",
+    "DetectionEngine",
     "PacketRecord",
     "ParserError",
     "ParserExecutionError",
