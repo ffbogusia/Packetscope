@@ -32,5 +32,5 @@ foundation are documented; the MVP scope still requires approval from both
 developers. The parsing library and data models are not yet finalized.
 
 ## Next step
-Approve the MVP scope, then choose the PCAP parsing approach and define shared
-data models.
+Approve the MVP scope, then jointly confirm the parser recommendation and
+define shared data models.
