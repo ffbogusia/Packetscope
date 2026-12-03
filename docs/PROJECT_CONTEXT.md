@@ -32,10 +32,11 @@ Offline analysis only. No live capture or confidential traffic. Use synthetic or
 Repository and GitHub Project created. The initial MVP scenarios and project
 foundation are documented; the MVP scope still requires approval from both
 developers. A Rust PCAP/PCAPNG parser CLI is implemented as an initial
-component; Python integration and joint approval of its output contract remain
-open. Initial GitHub Actions checks cover Rust formatting, tests, and Clippy;
-Python CI is pending the Python application scaffold.
+component. A minimal Python 3.13 package now streams and validates its JSONL
+output, with synthetic integration tests. Initial GitHub Actions checks cover
+Rust formatting, tests, Clippy, and Python/Rust integration. The MVP scope and
+cross-language record contract still require approval from both developers.
 
 ## Next step
-Approve the MVP scope and JSON Lines record contract, then integrate the Rust
-parser with the Python analysis flow.
+Approve the MVP scope and JSON Lines record contract, then implement the
+detection engine with synthetic suspicious and benign traffic tests.

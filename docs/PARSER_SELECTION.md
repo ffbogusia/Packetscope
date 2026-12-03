@@ -11,8 +11,9 @@ produce a non-zero exit status. It does not perform live capture or detection.
 
 The command-line boundary is intentional: it avoids a native Python extension
 and lets the Python application consume the same JSON Lines contract without
-exposing parser-specific packet types. Calling the binary from Python remains
-an integration task.
+exposing parser-specific packet types. The `packetscope.RustPcapParser`
+adapter invokes the CLI without a shell, streams JSON Lines into typed Python
+records, and reports launch, parser, and output errors explicitly.
 
 ## Rust dependencies
 
@@ -64,10 +65,10 @@ remains subject to review under Issue #5.
 
 ## Validation and follow-up
 
-Tests generate synthetic PCAP and PCAPNG data and verify TCP, UDP, IPv6,
-timestamps, and invalid input handling. Before wiring the command into the
-Python application, both developers should review the record contract and
-confirm how Python invokes and reports parser failures.
+Rust and Python integration tests use synthetic captures and verify TCP
+metadata, timestamps, invalid capture handling, and conversion to typed Python
+records. The cross-language record contract is implemented but remains
+provisional until both developers review it under Issue #5.
 
 ## References
 

@@ -9,12 +9,9 @@ permissions:
   contents: read
 
 jobs:
-  rust-parser:
-    name: Rust parser checks
+  checks:
+    name: Rust and Python checks
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: rust/packetscope-parser
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -24,11 +21,25 @@ jobs:
         with:
           components: clippy, rustfmt
 
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
       - name: Check formatting
-        run: cargo fmt --all -- --check
+        run: cargo fmt --manifest-path rust/packetscope-parser/Cargo.toml --all -- --check
 
       - name: Run tests
-        run: cargo test --locked
+        run: cargo test --manifest-path rust/packetscope-parser/Cargo.toml --locked
 
       - name: Run Clippy
-        run: cargo clippy --locked --all-targets -- -D warnings
+        run: cargo clippy --manifest-path rust/packetscope-parser/Cargo.toml --locked --all-targets -- -D warnings
+
+      - name: Build Rust parser
+        run: cargo build --manifest-path rust/packetscope-parser/Cargo.toml --locked
+
+      - name: Install Python package and test dependencies
+        run: python -m pip install --editable ".[test]"
+
+      - name: Run Python tests
+        run: python -m pytest

@@ -20,16 +20,15 @@ decision.
 
 ## Gaps before implementation
 
-The repository does not yet contain application source code, a Python package
-or dependency manifest, automated tests, sample PCAP fixtures, Docker
-configuration, or a GitHub Actions workflow. The proposed stack names Python
-3.13, Streamlit, pytest, Docker, and GitHub Actions, but those tools are not
-configured in the repository.
+The repository now contains a minimal Python package targeting 3.13, a Rust
+CLI adapter, synthetic integration tests, and GitHub Actions checks for both
+languages.
+The Python detection engine, dashboard, sample capture fixtures, and Docker
+configuration are not implemented.
 
-The Rust parser CLI now reads PCAP/PCAPNG and emits a provisional JSON Lines
-record. The Python analysis and dashboard layers are not implemented or
-connected to the CLI. The serialized record contract still needs joint review.
-The architecture is therefore only partially implemented.
+The Python adapter consumes the Rust parser's provisional JSON Lines record.
+The serialized record contract still needs joint review, and detection behavior
+has not yet been implemented or tested.
 
 ## Risks and constraints
 
@@ -49,9 +48,9 @@ The architecture is therefore only partially implemented.
 2. Review the Rust parser and verify its supported fields and input behavior
    against synthetic fixtures (Issue #4).
 3. Jointly approve the JSON Lines record and alert contracts (Issue #5).
-4. Establish a minimal Python project and test setup, then add CI (Issue #6).
-5. Integrate the Rust CLI with Python and add detection tests using synthetic
-   suspicious and benign traffic before building the dashboard.
+4. Implement detection logic and tests using synthetic suspicious and benign
+   traffic.
+5. Build the dashboard after the detection and alert interfaces stabilize.
 
 This is a suggested order, not a binding architecture. In particular, the
 team may choose to add CI earlier so subsequent work is checked automatically.
