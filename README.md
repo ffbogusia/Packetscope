@@ -7,6 +7,7 @@ Offline capture analysis and authorized local network monitoring
 - [MVP scope and threat scenarios](docs/MVP_SCOPE.md)
 - [Project foundation review](docs/FOUNDATION_REVIEW.md)
 - [Rust PCAP parser](docs/PARSER_SELECTION.md)
+- [Configuration and launch guide (Polish)](docs/USER_GUIDE_PL.md)
 
 ## Rust PCAP parser
 
