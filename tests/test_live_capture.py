@@ -13,6 +13,7 @@ from packetscope.live_capture import (
     CaptureInterface,
     LiveCaptureError,
     list_capture_interfaces,
+    list_capture_files,
     prune_capture_directory,
     start_live_capture,
 )
@@ -135,6 +136,27 @@ def test_capture_archive_prunes_oldest_pcap_to_reserve_rotation_space(
     assert not oldest.exists()
     assert middle.exists()
     assert newest.exists()
+
+
+def test_capture_archive_lists_files_newest_first_with_sizes(
+    tmp_path: Path,
+) -> None:
+    capture_directory = tmp_path / "PCAP"
+    capture_directory.mkdir()
+    older = capture_directory / "older.pcap"
+    newer = capture_directory / "newer.pcap"
+    older.write_bytes(b"old")
+    newer.write_bytes(b"newer")
+    os.utime(older, (1, 1))
+    os.utime(newer, (2, 2))
+
+    captures = list_capture_files(capture_directory)
+
+    assert tuple(capture.path.name for capture in captures) == (
+        "newer.pcap",
+        "older.pcap",
+    )
+    assert tuple(capture.size_bytes for capture in captures) == (5, 3)
 
 
 def test_capture_ring_buffer_size_accounts_for_existing_archive(

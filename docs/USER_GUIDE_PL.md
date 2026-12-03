@@ -119,6 +119,15 @@ najstarsze zamknięte pliki, gdy potrzebne jest miejsce. Limit przechwytywanych
 danych wynosi 256 bajtów na pakiet. Zachowuj i udostępniaj te pliki wyłącznie
 zgodnie z posiadanym upoważnieniem.
 
+PacketScope nie nakłada limitu czasu na sesję. Zatrzymaj ją przyciskiem
+**Stop capture and analyze**. Po zatrzymaniu pliki pozostają w archiwum i można je
+ponownie analizować w dashboardzie: wybierz jeden lub kilka plików z listy i
+kliknij **Analyze selected captures**. Pliki są analizowane chronologicznie.
+Limit analizy w monitorze i archiwum domyślnie wynosi 1 000 000 pakietów i
+można go zwiększyć do 10 000 000. Osiągnięcie limitu zgłasza błąd, ale nie
+usuwa ani nie modyfikuje zarchiwizowanych plików. Limit ten dotyczy analizy,
+nie czasu ani długości przechwytywania.
+
 Monitor nie włącza trybu promiscuous ani monitor mode i nie wybiera
 automatycznie wszystkich interfejsów. Nie uruchamiaj monitorowania sieci lub
 urządzeń, których nie jesteś upoważniony sprawdzać.

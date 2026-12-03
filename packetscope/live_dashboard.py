@@ -1,3 +1,6 @@
+from collections.abc import Iterable, Iterator
+from pathlib import Path
+
 import streamlit as st
 
 from .analysis import DEFAULT_MAX_RECORDS, AnalysisLimitError, CaptureAnalysis, analyze_records
@@ -12,9 +15,11 @@ from .live_capture import (
     LiveCaptureError,
     LiveCaptureSession,
     capture_storage_usage,
+    list_capture_files,
     list_capture_interfaces,
     start_live_capture,
 )
+from .models import PacketRecord
 from .parser import ParserError, RustPcapParser
 from .signatures import (
     DEFAULT_HOME_NETWORKS_TEXT,
@@ -23,6 +28,8 @@ from .signatures import (
     default_home_networks,
     parse_home_networks,
 )
+
+MAX_LIVE_ANALYSIS_RECORDS = 10_000_000
 
 
 def main() -> None:
@@ -64,6 +71,10 @@ def main() -> None:
 
     active_capture = st.session_state.get("live_capture")
     is_capturing = isinstance(active_capture, LiveCaptureSession)
+    interface_name: str | None = None
+    port: int | None = None
+    max_records = DEFAULT_MAX_RECORDS
+    submitted = False
     try:
         interfaces = list_capture_interfaces()
     except LiveCaptureError as error:
@@ -74,7 +85,7 @@ def main() -> None:
             "PacketScope will not request elevated privileges or change system "
             "permissions."
         )
-        return
+        interfaces = ()
 
     interface_labels = {
         interface.name: (
@@ -84,33 +95,48 @@ def main() -> None:
         )
         for interface in interfaces
     }
-    with st.form("start-live-capture"):
-        interface_name = st.selectbox(
-            "Local interface",
-            options=tuple(interface_labels),
-            format_func=interface_labels.__getitem__,
-            help="Choose one local interface; aggregate and remote capture are disabled.",
-        )
-        port_mode = st.selectbox("Port filter", ["All ports", "Specific port"])
-        port = (
-            int(
+    if interfaces:
+        with st.form("start-live-capture"):
+            interface_name = st.selectbox(
+                "Local interface",
+                options=tuple(interface_labels),
+                format_func=interface_labels.__getitem__,
+                help="Choose one local interface; aggregate and remote capture are disabled.",
+            )
+            port_mode = st.selectbox("Port filter", ["All ports", "Specific port"])
+            port = (
+                int(
+                    st.number_input(
+                        "Port",
+                        min_value=0,
+                        max_value=65_535,
+                        value=443,
+                    )
+                )
+                if port_mode == "Specific port"
+                else None
+            )
+            max_records = int(
                 st.number_input(
-                    "Port",
-                    min_value=0,
-                    max_value=65_535,
-                    value=443,
+                    "Maximum packets to analyze after stopping",
+                    min_value=1,
+                    max_value=MAX_LIVE_ANALYSIS_RECORDS,
+                    value=DEFAULT_MAX_RECORDS,
+                    step=100_000,
+                    help=(
+                        "Capture files are retained even if analysis reaches this "
+                        "limit. Analyze smaller archive selections or raise the "
+                        "limit for longer sessions."
+                    ),
                 )
             )
-            if port_mode == "Specific port"
-            else None
-        )
-        submitted = st.form_submit_button(
-            "Start local capture",
-            type="primary",
-            disabled=is_capturing,
-        )
+            submitted = st.form_submit_button(
+                "Start local capture",
+                type="primary",
+                disabled=is_capturing,
+            )
 
-    if submitted and interface_name is not None:
+    if interfaces and submitted and interface_name is not None:
         parser_executable = resolve_parser_executable()
         if not parser_executable.is_file():
             st.error(
@@ -131,6 +157,7 @@ def main() -> None:
                 st.session_state["capture_rules"] = capture_rules
                 st.session_state["signature_rules"] = signature_rules
                 st.session_state["signature_home_networks"] = home_networks
+                st.session_state["live_analysis_max_records"] = max_records
                 st.session_state["live_capture"] = session
                 st.rerun()
             except LiveCaptureError as error:
@@ -146,6 +173,7 @@ def main() -> None:
     capture_name = st.session_state.get("live_capture_name")
     if isinstance(analysis, CaptureAnalysis) and isinstance(capture_name, str):
         render_analysis(capture_name, analysis)
+    render_capture_archive(analysis_enabled=not is_capturing)
 
 
 @st.fragment(run_every=1)
@@ -174,13 +202,7 @@ def _finish_capture(capture: LiveCaptureSession) -> None:
             capture_paths = capture.stop()
             parser_executable = resolve_parser_executable()
             analysis = analyze_records(
-                (
-                    record
-                    for capture_path in capture_paths
-                    for record in RustPcapParser(parser_executable).iter_records(
-                        capture_path
-                    )
-                ),
+                _iter_capture_records(capture_paths, parser_executable),
                 rules=tuple(st.session_state.get("capture_rules", ())),
                 signature_rules=tuple(
                     st.session_state.get("signature_rules", ())
@@ -190,13 +212,24 @@ def _finish_capture(capture: LiveCaptureSession) -> None:
                         "signature_home_networks", default_home_networks()
                     )
                 ),
-                max_records=DEFAULT_MAX_RECORDS,
+                max_records=int(
+                    st.session_state.get(
+                        "live_analysis_max_records", DEFAULT_MAX_RECORDS
+                    )
+                ),
             )
         st.session_state["live_analysis"] = analysis
         st.session_state["live_capture_name"] = capture_name
         st.session_state.pop("live_capture_error", None)
+    except AnalysisLimitError as error:
+        st.session_state.pop("live_analysis", None)
+        st.session_state.pop("live_capture_name", None)
+        st.session_state["live_capture_error"] = (
+            f"Post-capture analysis stopped: {error}. The PCAP files remain in "
+            f"{capture.capture_directory}; select a smaller set in the archive "
+            "or raise the analysis limit."
+        )
     except (
-        AnalysisLimitError,
         LiveCaptureError,
         OSError,
         ParserError,
@@ -209,3 +242,124 @@ def _finish_capture(capture: LiveCaptureSession) -> None:
     finally:
         capture.cleanup()
         st.session_state.pop("live_capture", None)
+
+
+def render_capture_archive(*, analysis_enabled: bool = True) -> None:
+    st.subheader("PCAP archive")
+    try:
+        captures = list_capture_files()
+        stored_bytes, stored_files = capture_storage_usage()
+    except LiveCaptureError as error:
+        st.error(f"Could not read the PCAP archive: {error}")
+        return
+
+    st.caption(
+        f"{stored_files:,} stored file(s); "
+        f"{stored_bytes / 1_000_000_000:.2f} / "
+        f"{MAX_CAPTURE_STORAGE_BYTES / 1_000_000_000:.0f} GB used. "
+        "Oldest captures are rotated out as the limit is reached."
+    )
+    if not captures:
+        st.info("No archived PCAP files yet.")
+        return
+
+    st.dataframe(
+        [
+            {
+                "File": capture.path.name,
+                "Modified": capture.modified_at.strftime("%Y-%m-%d %H:%M:%S %Z"),
+                "Size (MiB)": round(capture.size_bytes / (1024 * 1024), 2),
+            }
+            for capture in captures
+        ],
+        hide_index=True,
+        width="stretch",
+    )
+
+    if not analysis_enabled:
+        st.info("Stop the current capture before analyzing archived files.")
+        return
+
+    selected_names = st.multiselect(
+        "Choose archived captures to analyze",
+        options=[capture.path.name for capture in captures],
+        key="archive-capture-selection",
+    )
+    max_records = int(
+        st.number_input(
+            "Maximum packets to analyze",
+            min_value=1,
+            max_value=MAX_LIVE_ANALYSIS_RECORDS,
+            value=DEFAULT_MAX_RECORDS,
+            step=100_000,
+            key="archive-analysis-max-records",
+        )
+    )
+    analyze_selected = st.button("Analyze selected captures")
+
+    if not analyze_selected:
+        return
+
+    selected_set = set(selected_names)
+    selected_captures = tuple(
+        capture for capture in captures if capture.path.name in selected_set
+    )
+    if not selected_captures:
+        st.error("Select at least one archived PCAP file.")
+        return
+
+    parser_executable = resolve_parser_executable()
+    if not parser_executable.is_file():
+        st.error(
+            "The Rust parser executable was not found. Build it with "
+            "`cargo build --release --manifest-path "
+            "rust/packetscope-parser/Cargo.toml`."
+        )
+        return
+    try:
+        home_networks = parse_home_networks(
+            st.session_state.get("home-networks-input", DEFAULT_HOME_NETWORKS_TEXT)
+        )
+        with st.spinner("Analyzing archived PCAP files..."):
+            analysis = analyze_records(
+                _iter_capture_records(
+                    (capture.path for capture in selected_captures),
+                    parser_executable,
+                ),
+                rules=tuple(st.session_state.get("capture_rules", ())),
+                signature_rules=tuple(
+                    st.session_state.get("signature_rules", ())
+                ),
+                home_networks=home_networks,
+                max_records=max_records,
+            )
+    except (
+        AnalysisLimitError,
+        OSError,
+        ParserError,
+        SignatureAlertLimitError,
+        SignatureRuleError,
+        ValueError,
+    ) as error:
+        st.error(f"Archived PCAP analysis failed: {error}")
+        return
+
+    st.session_state["live_analysis"] = analysis
+    st.session_state["live_capture_name"] = (
+        f"PCAP archive ({len(selected_captures)} file(s))"
+    )
+    st.session_state.pop("live_capture_error", None)
+    st.rerun()
+
+
+def _iter_capture_records(
+    capture_paths: Iterable[Path],
+    parser_executable: Path,
+) -> Iterator[PacketRecord]:
+    ordered_paths = sorted(
+        capture_paths,
+        key=lambda path: (path.stat().st_mtime_ns, path.name),
+    )
+    parser = RustPcapParser(parser_executable)
+    for capture_path in ordered_paths:
+        yield from parser.iter_records(capture_path)

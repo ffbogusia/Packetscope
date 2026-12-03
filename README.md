@@ -132,7 +132,11 @@ project's `PCAP/` folder as classic `.pcap` files. Wireshark's native ring-buffe
 rotation keeps the archive below 10 GB and removes the oldest closed captures
 as needed. Files rotate at approximately 64 MiB, and the snap length remains
 limited to 256 bytes per packet. Detection alerts are shown after stopping,
-not as a real-time stream.
+not as a real-time stream. The dashboard lists retained captures and can
+reanalyze one or more files in chronological order. Capture duration is
+unbounded; post-capture analysis defaults to 1,000,000 packet records and can
+be raised to 10,000,000. Reaching the analysis limit leaves the archived files
+available for a smaller selection or a later analysis.
 
 `dumpcap` is Wireshark's dedicated capture engine and is also used by TShark.
 Switching to TShark does not bypass operating-system capture permissions. If

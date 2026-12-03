@@ -6,6 +6,7 @@ import tempfile
 import threading
 import time
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import BinaryIO
 from uuid import uuid4
@@ -28,6 +29,13 @@ class LiveCaptureError(RuntimeError):
 class CaptureInterface:
     name: str
     description: str
+
+
+@dataclass(frozen=True, slots=True)
+class CaptureFileInfo:
+    path: Path
+    size_bytes: int
+    modified_at: datetime
 
 
 class LiveCaptureSession:
@@ -236,6 +244,33 @@ def capture_storage_usage(
         raise LiveCaptureError(
             f"could not inspect the PCAP archive {capture_directory}: {error}"
         ) from error
+
+
+def list_capture_files(
+    capture_directory: Path = DEFAULT_CAPTURE_DIRECTORY,
+) -> tuple[CaptureFileInfo, ...]:
+    try:
+        captures = []
+        for path in _capture_files(capture_directory):
+            stat = path.stat()
+            captures.append(
+                CaptureFileInfo(
+                    path=path,
+                    size_bytes=stat.st_size,
+                    modified_at=datetime.fromtimestamp(stat.st_mtime).astimezone(),
+                )
+            )
+    except OSError as error:
+        raise LiveCaptureError(
+            f"could not list the PCAP archive {capture_directory}: {error}"
+        ) from error
+    return tuple(
+        sorted(
+            captures,
+            key=lambda capture: (capture.modified_at, capture.path.name),
+            reverse=True,
+        )
+    )
 
 
 def prune_capture_directory(

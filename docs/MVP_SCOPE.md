@@ -170,7 +170,11 @@ to bound result size.
 - Live capture continues until manually stopped and stores `.pcap` files in
   the project `PCAP/` directory. Wireshark's ring buffer rotates approximately
   64 MiB files and removes the oldest closed captures to keep the archive at
-  or below 10 GB. Each packet is still limited to 256 captured bytes.
+  or below 10 GB. Capture duration is not capped; post-capture analysis is
+  limited to 1,000,000 packet records by default and can be raised to
+  10,000,000 in the live dashboard. Retained archive files can be selected and
+  reanalyzed one or more at a time in chronological order. Each packet is
+  still limited to 256 captured bytes.
 - Live alerts are evaluated after capture stops; real-time streaming alerts
   are not included.
 - HTTP URI signatures inspect only cleartext HTTP/1 request lines found within
