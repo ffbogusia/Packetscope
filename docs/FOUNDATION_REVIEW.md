@@ -23,9 +23,12 @@ decision.
 The repository now contains a minimal Python package targeting 3.13, a Rust
 CLI adapter, synthetic integration tests, and GitHub Actions checks for both
 languages.
-The Streamlit dashboard now connects the parser, analysis summary, and
-detection engine. Sample capture fixtures and Docker configuration are not
-implemented.
+The Streamlit dashboard now connects the parser, analysis summary, built-in
+detections, and user-authored JSON rules. Sample capture fixtures and Docker
+configuration are not implemented. A separate live-monitor dashboard captures
+one selected local interface with `dumpcap`, requesting non-promiscuous mode;
+it uses the host account's existing capture permissions and cannot undo a
+mode enabled elsewhere.
 
 The Python adapter consumes the Rust parser's provisional JSON Lines record.
 The Python detection engine implements the two proposed MVP heuristics and
@@ -40,8 +43,11 @@ alert contracts and detection thresholds still need joint review.
   more detections impossible or unreliable.
 - Without synthetic PCAP fixtures, detection behavior cannot yet be
   regression-tested against both suspicious and benign traffic.
-- The application must remain offline-only; live packet capture and
-  confidential traffic are out of scope.
+- Live monitoring must remain local, authorized, bounded, and separate from
+  uploaded-capture analysis. Temporary captures can contain packet bytes and
+  must not be committed or retained after analysis.
+- The application must not change system capture privileges or silently
+  expand an interface selection to all interfaces.
 
 ## Recommended follow-up
 
@@ -52,7 +58,10 @@ alert contracts and detection thresholds still need joint review.
 3. Jointly approve the JSON Lines record and alert contracts (Issue #5).
 4. Jointly approve or tune the implemented detection defaults and alert
    contract.
-5. Review the dashboard workflows and test it with authorized PCAP captures.
+5. Review the custom-rule schema and test dashboard workflows with authorized
+   PCAP captures.
+6. Test the live monitor only on a local interface and with capture access
+   already authorized for the user account.
 
 This is a suggested order, not a binding architecture. In particular, the
 team may choose to add CI earlier so subsequent work is checked automatically.

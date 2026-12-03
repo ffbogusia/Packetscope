@@ -13,6 +13,7 @@ def test_dashboard_renders_upload_form_without_running_analysis() -> None:
     assert app.title[0].value == "PacketScope"
     assert app.get("file_uploader")
     assert app.button[0].label == "Analyze capture"
+    assert any(element.value == "Custom PCAP rules" for element in app.header)
 
 
 def test_dashboard_reports_missing_capture_file() -> None:

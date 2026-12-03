@@ -8,11 +8,21 @@ from .parser import (
     ParserOutputError,
     RustPcapParser,
 )
+from .rules import (
+    CaptureRule,
+    CaptureRuleEngine,
+    RuleAlert,
+    RuleValidationError,
+    dump_rules_json,
+    load_rules_json,
+)
 
 __all__ = [
     "CaptureTimestamp",
     "AnalysisLimitError",
     "CaptureAnalysis",
+    "CaptureRule",
+    "CaptureRuleEngine",
     "DetectionAlert",
     "DetectionConfig",
     "DetectionEngine",
@@ -22,5 +32,9 @@ __all__ = [
     "ParserLaunchError",
     "ParserOutputError",
     "RustPcapParser",
+    "RuleAlert",
+    "RuleValidationError",
     "analyze_records",
+    "dump_rules_json",
+    "load_rules_json",
 ]

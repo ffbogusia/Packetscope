@@ -134,15 +134,29 @@ evidence. It emits only the first matching alert per source/target for port
 scans and per source for connection rate in one capture. Input records must be
 ordered by timestamp; records with a null timestamp are ignored.
 
-The Streamlit dashboard runs the Rust parser locally, shows protocol and
-top-address statistics, and limits uploads to 100 MiB and analysis to
-1,000,000 packet records. Alert evidence and packet samples are displayed
-without packet payload contents.
+The offline Streamlit dashboard runs the Rust parser locally, shows protocol
+and top-address statistics, and limits uploads to 100 MiB and analysis to
+1,000,000 packet records. Alert evidence and packet samples show metadata, not
+packet payload contents.
+
+Custom JSON rules can filter by protocol, source/destination IP, and
+source/destination port. An omitted filter matches any value (“All”). A rule
+alerts after `min_matches` packet records from one source within
+`window_seconds`; rules are data-only and cannot run code. Rule imports replace
+the current custom rules in the dashboard session. The same rules can also be
+applied after a separate live-capture session ends.
 
 ## Scope boundaries
 
-- Analysis is offline and operates only on supplied PCAP/PCAPNG files.
-- No live packet capture is included in the MVP.
+- Offline analysis operates on supplied PCAP/PCAPNG files.
+- The separate optional live monitor captures only one selected local
+  interface, requests non-promiscuous mode, and excludes aggregate, remote, and
+  known monitor-mode interfaces. It cannot undo promiscuous or monitor mode
+  enabled elsewhere.
+- Live sessions stop at 300 seconds or 100 MiB, capture at most 256 bytes per
+  packet, and store the temporary PCAPNG locally only until analysis finishes.
+- Live alerts are evaluated after capture stops; real-time streaming alerts
+  are not included.
 - The MVP does not infer intent or attribute activity to a person.
 - Alerts are evidence-based suggestions, not confirmed compromises.
 - Benign and malicious test cases must cover both detections.
@@ -157,6 +171,13 @@ without packet payload contents.
 - A correct packet parser is required to provide protocol and TCP flag
   metadata.
 - Visibility is limited to traffic present in the capture.
+- Local live capture depends on OS-level `dumpcap` permissions and interface
+  availability. PacketScope does not elevate privileges or change permissions.
+- A selected interface may expose traffic from more than one device depending
+  on the local network configuration; use only interfaces and traffic that are
+  authorized for inspection, and do not select an interface configured to
+  monitor other devices. The temporary capture may include packet bytes, even
+  though the UI displays metadata only.
 - IP addresses and ports alone cannot identify application behavior or intent.
 - NAT, tunneling, fragmentation, and IP spoofing can affect detection accuracy.
 - A default threshold may generate false positives without tuning.

@@ -4,6 +4,7 @@ from dataclasses import dataclass
 
 from .detections import DetectionAlert, DetectionConfig, DetectionEngine
 from .models import IpAddress, PacketRecord
+from .rules import CaptureRule, CaptureRuleEngine, RuleAlert
 
 
 DEFAULT_SAMPLE_LIMIT = 100
@@ -23,13 +24,14 @@ class CaptureAnalysis:
     top_sources: tuple[tuple[IpAddress, int], ...]
     top_destinations: tuple[tuple[IpAddress, int], ...]
     sample_records: tuple[PacketRecord, ...]
-    alerts: tuple[DetectionAlert, ...]
+    alerts: tuple[DetectionAlert | RuleAlert, ...]
 
 
 def analyze_records(
     records: Iterable[PacketRecord],
     config: DetectionConfig | None = None,
     *,
+    rules: Iterable[CaptureRule] = (),
     sample_limit: int = DEFAULT_SAMPLE_LIMIT,
     max_records: int = DEFAULT_MAX_RECORDS,
 ) -> CaptureAnalysis:
@@ -44,6 +46,7 @@ def analyze_records(
     source_counts: Counter[IpAddress] = Counter()
     destination_counts: Counter[IpAddress] = Counter()
     sample_records: list[PacketRecord] = []
+    rule_engine = CaptureRuleEngine(rules)
 
     def observe_records() -> Iterator[PacketRecord]:
         nonlocal record_count
@@ -58,9 +61,13 @@ def analyze_records(
             destination_counts[record.destination_ip] += 1
             if len(sample_records) < sample_limit:
                 sample_records.append(record)
+            rule_engine.observe(record)
             yield record
 
-    alerts = tuple(DetectionEngine(config).detect(observe_records()))
+    alerts = (
+        *DetectionEngine(config).detect(observe_records()),
+        *rule_engine.alerts,
+    )
     return CaptureAnalysis(
         record_count=record_count,
         distinct_source_count=len(source_counts),

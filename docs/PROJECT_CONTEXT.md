@@ -4,7 +4,9 @@ Project version: PACKETSCOPE-V01
 Status: Planning
 
 ## Goal
-Build an open-source Python application for offline PCAP/PCAPNG analysis, network traffic investigation and detection of potentially suspicious behavior.
+Build an open-source Python application for offline PCAP/PCAPNG analysis,
+network traffic investigation, and detection of potentially suspicious
+behavior, with a separate optional local live monitor.
 
 ## MVP
 - Load and validate PCAP/PCAPNG files.
@@ -13,6 +15,8 @@ Build an open-source Python application for offline PCAP/PCAPNG analysis, networ
 - Detect potential port scanning and unusual connection rates.
 - Show explainable alerts with supporting evidence.
 - Provide a Streamlit dashboard.
+- Provide a separate bounded dashboard for authorized local capture on one
+  selected interface.
 
 ## Proposed stack
 Python 3.13, Streamlit, pytest, Docker, GitHub Actions, and a Rust 1.83+
@@ -26,7 +30,12 @@ detection engine -> alerts -> Streamlit dashboard.
 Two contributors. Work through GitHub Issues, feature branches, Pull Requests and code review. Both contributors participate in technical decisions.
 
 ## Security
-Offline analysis only. No live capture or confidential traffic. Use synthetic or authorized test samples. Document detection limitations and false positives.
+Use synthetic or authorized test samples only. The optional live monitor uses
+one selected local interface, requests non-promiscuous mode, and excludes the
+aggregate `any` interface. It cannot undo promiscuous or monitor mode enabled
+elsewhere. Capture files are temporary and bounded. PacketScope does not
+elevate privileges or change system permissions. Document detection
+limitations and false positives.
 
 ## Current status
 Repository and GitHub Project created. The initial MVP scenarios and project
@@ -38,9 +47,14 @@ TCP port scans and unusual connection rates are implemented and covered by
 synthetic suspicious/benign tests. Initial GitHub Actions checks cover Rust
 formatting, tests, Clippy, and Python/Rust integration. A local Streamlit
 dashboard connects upload, parser, summary statistics, and explainable
-detection alerts. The MVP scope, thresholds, and cross-language record/alert
-contracts still require approval from both developers.
+detection alerts. Users can also import, create, and export declarative JSON
+rules for offline and post-capture analysis. A separate local live monitor
+uses `dumpcap` with interface, duration, and file-size limits. Actual capture
+depends on the account's existing operating-system permissions. The MVP
+scope, thresholds, and cross-language record/alert contracts still require
+approval from both developers.
 
 ## Next step
-Review the MVP thresholds and alert contract, then test the dashboard with
-authorized captures before considering deployment.
+Review the MVP thresholds, alert contract, and custom-rule schema; then test
+both dashboards with authorized synthetic or local captures before considering
+deployment.

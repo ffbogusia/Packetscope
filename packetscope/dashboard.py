@@ -1,6 +1,7 @@
 import os
 import sysconfig
 import tempfile
+from ipaddress import ip_address
 from pathlib import Path
 
 import streamlit as st
@@ -11,9 +12,18 @@ from .analysis import (
     CaptureAnalysis,
     analyze_records,
 )
-from .detections import DetectionConfig, DetectionRule
+from .detections import DetectionAlert, DetectionConfig, DetectionRule
 from .models import CaptureTimestamp, IpAddress, PacketRecord
 from .parser import ParserError, RustPcapParser
+from .rules import (
+    MAX_RULE_FILE_SIZE_BYTES,
+    MAX_CUSTOM_RULES,
+    CaptureRule,
+    RuleAlert,
+    RuleValidationError,
+    dump_rules_json,
+    load_rules_json,
+)
 
 
 MAX_CAPTURE_BYTES = 100 * 1024 * 1024
@@ -31,6 +41,7 @@ def main() -> None:
         "Offline PCAP/PCAPNG analysis. Captures are processed by this local "
         "application; no live traffic is collected."
     )
+    capture_rules = render_rule_manager()
 
     with st.form("capture-analysis"):
         uploaded_file = st.file_uploader(
@@ -83,7 +94,7 @@ def main() -> None:
                 "upload limit."
             )
         else:
-            executable = _parser_executable()
+            executable = resolve_parser_executable()
             if not executable.is_file():
                 st.error(
                     "The Rust parser executable was not found. Build it with "
@@ -111,6 +122,7 @@ def main() -> None:
                             analysis = analyze_records(
                                 RustPcapParser(executable).iter_records(capture_path),
                                 config,
+                                rules=capture_rules,
                                 max_records=DEFAULT_MAX_RECORDS,
                             )
                     st.session_state["capture_analysis"] = analysis
@@ -120,10 +132,182 @@ def main() -> None:
 
     analysis = st.session_state.get("capture_analysis")
     if isinstance(analysis, CaptureAnalysis):
-        _render_analysis(st.session_state.get("capture_name", "Capture"), analysis)
+        render_analysis(st.session_state.get("capture_name", "Capture"), analysis)
 
 
-def _parser_executable() -> Path:
+def render_rule_manager() -> tuple[CaptureRule, ...]:
+    if "capture_rules" not in st.session_state:
+        st.session_state["capture_rules"] = ()
+
+    with st.sidebar:
+        st.header("Custom PCAP rules")
+        st.caption(
+            "Rules match packet metadata and cannot run code. “All ports” means "
+            "no port filter."
+        )
+        with st.form("import-capture-rules"):
+            rule_file = st.file_uploader(
+                "Upload rules JSON",
+                type=["json"],
+                key="custom-rule-file",
+            )
+            import_submitted = st.form_submit_button("Import rules")
+
+        if import_submitted:
+            if rule_file is None:
+                st.error("Choose a JSON rule file to import.")
+            elif rule_file.size > MAX_RULE_FILE_SIZE_BYTES:
+                st.error(
+                    f"Rule files are limited to {MAX_RULE_FILE_SIZE_BYTES} bytes."
+                )
+            else:
+                try:
+                    imported_rules = load_rules_json(rule_file.getvalue())
+                    st.session_state["capture_rules"] = imported_rules
+                    st.success(
+                        f"Imported {len(imported_rules)} rule(s), replacing the "
+                        "current custom rules."
+                    )
+                except RuleValidationError as error:
+                    st.error(f"Could not import rules: {error}")
+
+        with st.expander("Create a custom rule"):
+            with st.form("create-capture-rule"):
+                name = st.text_input("Rule name", max_chars=80, key="new-rule-name")
+                protocol_choice = st.selectbox(
+                    "Protocol",
+                    ["All", "TCP", "UDP", "ICMP", "ICMPv6", "IGMP"],
+                    key="new-rule-protocol",
+                )
+                source_ip_text = st.text_input(
+                    "Source IP (optional)", key="new-rule-source-ip"
+                )
+                destination_ip_text = st.text_input(
+                    "Destination IP (optional)", key="new-rule-destination-ip"
+                )
+                source_port_mode = st.selectbox(
+                    "Source port filter",
+                    ["All ports", "Specific port"],
+                    key="new-rule-source-port-mode",
+                )
+                source_port_value = st.number_input(
+                    "Source port",
+                    min_value=0,
+                    max_value=65_535,
+                    value=443,
+                    key="new-rule-source-port",
+                )
+                st.caption("The number is ignored when the filter is set to All ports.")
+                destination_port_mode = st.selectbox(
+                    "Destination port filter",
+                    ["All ports", "Specific port"],
+                    key="new-rule-destination-port-mode",
+                )
+                destination_port_value = st.number_input(
+                    "Destination port",
+                    min_value=0,
+                    max_value=65_535,
+                    value=443,
+                    key="new-rule-destination-port",
+                )
+                st.caption("The number is ignored when the filter is set to All ports.")
+                min_matches = st.number_input(
+                    "Minimum matches",
+                    min_value=1,
+                    max_value=100_000,
+                    value=1,
+                    key="new-rule-min-matches",
+                )
+                window_seconds = st.number_input(
+                    "Rule window (seconds)",
+                    min_value=1,
+                    max_value=86_400,
+                    value=60,
+                    key="new-rule-window",
+                )
+                create_submitted = st.form_submit_button("Add rule")
+
+        if create_submitted:
+            current_rules = tuple(st.session_state["capture_rules"])
+            if len(current_rules) >= MAX_CUSTOM_RULES:
+                st.error(f"You can define at most {MAX_CUSTOM_RULES} custom rules.")
+            else:
+                try:
+                    new_rule = CaptureRule(
+                        name=name,
+                        protocol=(
+                            None
+                            if protocol_choice == "All"
+                            else protocol_choice.lower()
+                        ),
+                        source_ip=_optional_rule_ip(source_ip_text, "Source IP"),
+                        destination_ip=_optional_rule_ip(
+                            destination_ip_text, "Destination IP"
+                        ),
+                        source_port=(
+                            int(source_port_value)
+                            if source_port_mode == "Specific port"
+                            else None
+                        ),
+                        destination_port=(
+                            int(destination_port_value)
+                            if destination_port_mode == "Specific port"
+                            else None
+                        ),
+                        min_matches=int(min_matches),
+                        window_seconds=int(window_seconds),
+                    )
+                    if any(
+                        rule.name.casefold() == new_rule.name.casefold()
+                        for rule in current_rules
+                    ):
+                        raise RuleValidationError(
+                            "rule names must be unique (case-insensitive)"
+                        )
+                    st.session_state["capture_rules"] = (*current_rules, new_rule)
+                    st.success(f"Added rule: {new_rule.name}")
+                except RuleValidationError as error:
+                    st.error(f"Could not create rule: {error}")
+
+        current_rules = tuple(st.session_state["capture_rules"])
+        if current_rules:
+            st.subheader(f"Active custom rules ({len(current_rules)})")
+            for rule in current_rules:
+                st.caption(_rule_summary(rule))
+            st.download_button(
+                "Download rules JSON",
+                data=dump_rules_json(current_rules),
+                file_name="packetscope-rules.json",
+                mime="application/json",
+            )
+        else:
+            st.info("No custom rules loaded.")
+        return tuple(st.session_state["capture_rules"])
+
+
+def _optional_rule_ip(value: str, label: str) -> IpAddress | None:
+    if not value.strip():
+        return None
+    try:
+        return ip_address(value.strip())
+    except ValueError as error:
+        raise RuleValidationError(f"{label} must be a valid IP address") from error
+
+
+def _rule_summary(rule: CaptureRule) -> str:
+    protocol = rule.protocol.upper() if rule.protocol is not None else "All protocols"
+    destination_port = (
+        str(rule.destination_port)
+        if rule.destination_port is not None
+        else "All ports"
+    )
+    return (
+        f"{rule.name}: {protocol}, destination port {destination_port}, "
+        f"{rule.min_matches} match(es) / {rule.window_seconds}s"
+    )
+
+
+def resolve_parser_executable() -> Path:
     configured_path = os.environ.get("PACKETSCOPE_PARSER")
     if configured_path:
         return Path(configured_path).expanduser()
@@ -151,7 +335,7 @@ def _parser_executable() -> Path:
     )
 
 
-def _render_analysis(capture_name: str, analysis: CaptureAnalysis) -> None:
+def render_analysis(capture_name: str, analysis: CaptureAnalysis) -> None:
     st.divider()
     st.header(f"Analysis: {capture_name}")
     metric_columns = st.columns(3)
@@ -192,7 +376,7 @@ def _render_analysis(capture_name: str, analysis: CaptureAnalysis) -> None:
         st.info("No configured detection thresholds were reached.")
     for index, alert in enumerate(analysis.alerts, start=1):
         with st.expander(
-            f"{index}. {_RULE_LABELS[alert.rule]} — {alert.source_ip} "
+            f"{index}. {_alert_label(alert)} — {alert.source_ip} "
             f"({alert.observed_count:,} observed)"
         ):
             st.write(
@@ -209,16 +393,21 @@ def _render_analysis(capture_name: str, analysis: CaptureAnalysis) -> None:
                     "Observed": alert.observed_count,
                 }
             )
-            if alert.observed_ports:
+            if isinstance(alert, DetectionAlert) and alert.observed_ports:
                 st.write(
                     "Destination ports:",
                     ", ".join(map(str, alert.observed_ports)),
                 )
-            if alert.distinct_destination_count is not None:
+            if (
+                isinstance(alert, DetectionAlert)
+                and alert.distinct_destination_count is not None
+            ):
                 st.write(
                     "Distinct destinations:",
                     alert.distinct_destination_count,
                 )
+            if isinstance(alert, RuleAlert):
+                st.write("Custom rule:", alert.rule_name)
             st.caption(f"Evidence (showing at most {MAX_EVIDENCE_ROWS} records):")
             st.dataframe(
                 _packet_rows(alert.evidence[:MAX_EVIDENCE_ROWS]),
@@ -267,3 +456,9 @@ def _packet_rows(
 
 def _timestamp_text(timestamp: CaptureTimestamp) -> str:
     return f"{timestamp.seconds}.{timestamp.nanoseconds:09d}"
+
+
+def _alert_label(alert: DetectionAlert | RuleAlert) -> str:
+    if isinstance(alert, RuleAlert):
+        return f"Custom rule: {alert.rule_name}"
+    return _RULE_LABELS[alert.rule]

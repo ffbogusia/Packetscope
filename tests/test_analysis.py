@@ -4,6 +4,7 @@ import pytest
 
 from packetscope.analysis import AnalysisLimitError, analyze_records
 from packetscope.models import CaptureTimestamp, PacketRecord
+from packetscope.rules import CaptureRule, RuleAlert
 
 
 def test_analyze_records_summarizes_counts_and_keeps_a_bounded_sample() -> None:
@@ -35,6 +36,28 @@ def test_analyze_records_enforces_capture_record_limit() -> None:
 
     with pytest.raises(AnalysisLimitError, match="1-record analysis limit"):
         analyze_records(records, max_records=1)
+
+
+def test_analyze_records_applies_custom_rules_in_the_same_pass() -> None:
+    record = _packet("192.0.2.1", "198.51.100.1", "tcp")
+
+    analysis = analyze_records(
+        [record],
+        rules=(CaptureRule(name="HTTPS", protocol="tcp", destination_port=443),),
+    )
+
+    assert analysis.alerts == (
+        RuleAlert(
+            rule_name="HTTPS",
+            source_ip=ip_address("192.0.2.1"),
+            destination_ip=ip_address("198.51.100.1"),
+            start_timestamp=CaptureTimestamp(1, 0),
+            end_timestamp=CaptureTimestamp(1, 0),
+            window_seconds=60,
+            observed_count=1,
+            evidence=(record,),
+        ),
+    )
 
 
 @pytest.mark.parametrize(
