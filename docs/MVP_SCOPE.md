@@ -167,8 +167,10 @@ to bound result size.
   interface, requests non-promiscuous mode, and excludes aggregate, remote, and
   known monitor-mode interfaces. It cannot undo promiscuous or monitor mode
   enabled elsewhere.
-- Live sessions stop at 300 seconds or 100 MiB, capture at most 256 bytes per
-  packet, and store the temporary PCAPNG locally only until analysis finishes.
+- Live capture continues until manually stopped and stores `.pcap` files in
+  the project `PCAP/` directory. Wireshark's ring buffer rotates approximately
+  64 MiB files and removes the oldest closed captures to keep the archive at
+  or below 10 GB. Each packet is still limited to 256 captured bytes.
 - Live alerts are evaluated after capture stops; real-time streaming alerts
   are not included.
 - HTTP URI signatures inspect only cleartext HTTP/1 request lines found within
@@ -188,13 +190,16 @@ to bound result size.
 - A correct packet parser is required to provide protocol and TCP flag
   metadata.
 - Visibility is limited to traffic present in the capture.
-- Local live capture depends on OS-level `dumpcap` permissions and interface
-  availability. PacketScope does not elevate privileges or change permissions.
+- Local live capture depends on OS-level Wireshark `dumpcap` permissions and
+  interface availability. TShark uses the same capture engine; changing to it
+  does not bypass OS permissions. PacketScope does not elevate privileges or
+  change permissions.
 - A selected interface may expose traffic from more than one device depending
   on the local network configuration; use only interfaces and traffic that are
   authorized for inspection, and do not select an interface configured to
-  monitor other devices. The temporary capture may include packet bytes, even
-  though the UI displays metadata only.
+  monitor other devices. Retained PCAP files may include packet bytes even
+  though the UI displays metadata only; the user is responsible for handling
+  and removing authorized capture data appropriately.
 - An alert JSONL export includes HTTP request URIs and may contain sensitive
   query values. Treat it as capture data and share it only when authorized.
 - IP addresses and ports alone cannot identify application behavior or intent.

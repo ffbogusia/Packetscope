@@ -218,3 +218,6 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Local packet captures may contain sensitive traffic.
+/PCAP/

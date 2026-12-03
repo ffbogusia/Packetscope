@@ -25,6 +25,11 @@ def test_live_dashboard_lists_local_interfaces_without_starting_capture(
         "lo — Loopback interface",
         "eth0 — Ethernet",
     ]
+    assert not any(
+        element.label == "Maximum session duration (seconds)"
+        for element in app.number_input
+    )
+    assert any("10 GB" in caption.value for caption in app.caption)
 
 
 def test_live_dashboard_explains_capture_permission_failure(
@@ -39,6 +44,10 @@ def test_live_dashboard_explains_capture_permission_failure(
     assert not app.exception
     assert any("Local capture is unavailable" in error.value for error in app.error)
     assert any("will not request elevated privileges" in caption.value for caption in app.caption)
+    assert any(
+        "TShark uses the same capture engine" in caption.value
+        for caption in app.caption
+    )
 
 
 def _write_fake_dumpcap(directory: Path, *, success: bool) -> Path:

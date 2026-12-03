@@ -126,18 +126,22 @@ remote, and known monitor-mode interfaces are excluded, and `dumpcap` is asked
 not to enable promiscuous mode. This cannot undo promiscuous or monitor mode
 enabled elsewhere, so do not select an interface configured to monitor other
 devices. The optional port filter accepts one port or “All ports” (no port
-filter). A session stops after at most 300 seconds or 100 MiB, whichever comes
-first, and captures at most
-256 bytes per packet. Detection alerts are shown after stopping, not as a
-real-time stream.
+filter). Capture continues until manually stopped; files are saved in the
+project's `PCAP/` folder as classic `.pcap` files. Wireshark's native ring-buffer
+rotation keeps the archive below 10 GB and removes the oldest closed captures
+as needed. Files rotate at approximately 64 MiB, and the snap length remains
+limited to 256 bytes per packet. Detection alerts are shown after stopping,
+not as a real-time stream.
 
-The PCAPNG file is temporary, stored locally for parsing, and removed after
-analysis. It can contain packet bytes up to the configured snap length; do not
-use this mode on traffic you are not authorized to inspect. PacketScope does
-not request administrator privileges or change system permissions. If
-`dumpcap` cannot list interfaces or start capture, configure authorized
-capture access through your operating system or system administrator. Set
-`PACKETSCOPE_DUMPCAP` if the executable is installed outside `PATH`.
+`dumpcap` is Wireshark's dedicated capture engine and is also used by TShark.
+Switching to TShark does not bypass operating-system capture permissions. If
+the account cannot list interfaces or start capture, configure authorized
+capture access through the operating system or system administrator; PacketScope
+does not request administrator privileges or change permissions. Set
+`PACKETSCOPE_DUMPCAP` if the executable is installed outside `PATH`. The
+retained PCAP files may contain sensitive packet data; use this mode only on
+traffic you are authorized to inspect and manage the `PCAP/` archive
+accordingly.
 
 ## CI
 

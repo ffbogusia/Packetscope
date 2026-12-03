@@ -33,8 +33,9 @@ Two contributors. Work through GitHub Issues, feature branches, Pull Requests an
 Use synthetic or authorized test samples only. The optional live monitor uses
 one selected local interface, requests non-promiscuous mode, and excludes the
 aggregate `any` interface. It cannot undo promiscuous or monitor mode enabled
-elsewhere. Capture files are temporary and bounded. PacketScope does not
-elevate privileges or change system permissions. Document detection
+elsewhere. Live capture files are retained in the project's `PCAP/` directory
+and rotated under a 10 GB storage limit. PacketScope does not elevate privileges
+or change system permissions. Document detection
 limitations and false positives.
 
 ## Current status
@@ -50,10 +51,11 @@ dashboard connects upload, parser, summary statistics, and explainable
 detection alerts. Users can import and create Suricata-style HTTP signatures
 from a supported subset, which run against extracted cleartext HTTP/1 request
 URIs; legacy JSON metadata rules remain available. A separate local live
-monitor uses `dumpcap` with interface, duration, and file-size limits. Actual
-capture depends on the account's existing operating-system permissions. The
-MVP scope, thresholds, and cross-language record/alert contracts still require
-approval from both developers.
+monitor uses Wireshark's `dumpcap` with interface selection and a 10 GB
+rotating PCAP archive. Capture continues until manually stopped and depends on
+the account's existing operating-system permissions; TShark uses the same
+capture engine. The MVP scope, thresholds, and cross-language record/alert
+contracts still require approval from both developers.
 
 ## Next step
 Review the MVP thresholds, alert contract, and custom-rule schema; then test

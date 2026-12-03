@@ -1,16 +1,19 @@
 import json
+import os
 import time
 from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
 
+import packetscope.live_capture as live_capture_module
 from packetscope.live_capture import (
+    CAPTURE_ROTATION_FILE_BYTES,
     CAPTURE_SNAPLEN_BYTES,
-    MAX_CAPTURE_FILE_BYTES,
     CaptureInterface,
     LiveCaptureError,
     list_capture_interfaces,
+    prune_capture_directory,
     start_live_capture,
 )
 
@@ -72,18 +75,17 @@ def test_capture_uses_one_non_promiscuous_interface_and_resource_limits(
     session = start_live_capture(
         "eth0",
         port,
-        30,
         executable=executable,
+        capture_directory=tmp_path / "PCAP",
     )
-    capture_path = session.capture_path
     try:
         for _ in range(200):
-            if args_file.is_file() and capture_path.is_file():
+            if args_file.is_file():
                 break
             time.sleep(0.01)
         else:
             pytest.fail("fake dumpcap did not start")
-        assert session.stop() == capture_path
+        capture_paths = session.stop()
         args = json.loads(args_file.read_text(encoding="utf-8"))
     finally:
         session.cleanup()
@@ -91,36 +93,105 @@ def test_capture_uses_one_non_promiscuous_interface_and_resource_limits(
     assert args[args.index("-i") + 1] == "eth0"
     assert "-p" in args
     assert args[args.index("-s") + 1] == str(CAPTURE_SNAPLEN_BYTES)
-    assert args[args.index("-a") + 1] == "duration:30"
-    size_index = args.index("-a", args.index("-a") + 1)
-    assert args[size_index + 1] == f"filesize:{MAX_CAPTURE_FILE_BYTES // 1024}"
+    assert "-a" not in args
+    assert args[args.index("-F") + 1] == "pcap"
+    ring_options = [
+        args[index + 1] for index, value in enumerate(args[:-1]) if value == "-b"
+    ]
+    assert f"filesize:{CAPTURE_ROTATION_FILE_BYTES // 1024}" in ring_options
+    assert f"files:{live_capture_module.MAX_CAPTURE_FILES}" in ring_options
+    assert "printname:stdout" in ring_options
+    assert len(capture_paths) == 1
+    assert capture_paths[0].parent == tmp_path / "PCAP"
+    assert capture_paths[0].suffix == ".pcap"
+    assert capture_paths[0].read_bytes() == b"synthetic capture"
+    assert capture_paths[0].exists()
     if expected_filter is None:
         assert "-f" not in args
     else:
         assert args[args.index("-f") : args.index("-f") + 2] == expected_filter
-    assert not capture_path.exists()
+
+
+def test_capture_archive_prunes_oldest_pcap_to_reserve_rotation_space(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    capture_directory = tmp_path / "PCAP"
+    capture_directory.mkdir()
+    oldest = capture_directory / "oldest.pcap"
+    middle = capture_directory / "middle.pcap"
+    newest = capture_directory / "newest.pcap"
+    for path in (oldest, middle, newest):
+        path.write_bytes(b"1234")
+    os.utime(oldest, (1, 1))
+    os.utime(middle, (2, 2))
+    os.utime(newest, (3, 3))
+    monkeypatch.setattr(live_capture_module, "MAX_CAPTURE_STORAGE_BYTES", 12)
+    monkeypatch.setattr(live_capture_module, "CAPTURE_ROTATION_FILE_BYTES", 4)
+    monkeypatch.setattr(live_capture_module, "CAPTURE_FILE_SIZE_MARGIN_BYTES", 0)
+
+    prune_capture_directory(capture_directory)
+
+    assert not oldest.exists()
+    assert middle.exists()
+    assert newest.exists()
+
+
+def test_capture_ring_buffer_size_accounts_for_existing_archive(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    executable = _write_fake_dumpcap(tmp_path)
+    args_file = tmp_path / "capture-args.json"
+    capture_directory = tmp_path / "PCAP"
+    capture_directory.mkdir()
+    (capture_directory / "previous.pcap").write_bytes(b"x" * 116)
+    monkeypatch.setenv("PACKETSCOPE_FAKE_CAPTURE_ARGS", str(args_file))
+    monkeypatch.setattr(live_capture_module, "MAX_CAPTURE_STORAGE_BYTES", 120)
+    monkeypatch.setattr(live_capture_module, "CAPTURE_ROTATION_FILE_BYTES", 4)
+    monkeypatch.setattr(live_capture_module, "CAPTURE_FILE_SIZE_MARGIN_BYTES", 0)
+    monkeypatch.setattr(live_capture_module, "MAX_CAPTURE_FILES", 30)
+
+    session = start_live_capture(
+        "eth0",
+        None,
+        executable=executable,
+        capture_directory=capture_directory,
+    )
+    try:
+        for _ in range(200):
+            if args_file.is_file():
+                break
+            time.sleep(0.01)
+        else:
+            pytest.fail("fake dumpcap did not start")
+        args = json.loads(args_file.read_text(encoding="utf-8"))
+    finally:
+        session.cleanup()
+
+    ring_options = [
+        args[index + 1] for index, value in enumerate(args[:-1]) if value == "-b"
+    ]
+    assert "files:1" in ring_options
 
 
 @pytest.mark.parametrize(
-    ("interface", "port", "duration"),
+    ("interface", "port"),
     [
-        ("eth0", -1, 10),
-        ("eth0", 65_536, 10),
-        ("eth0", None, 0),
-        ("eth0", None, 301),
-        ("any", None, 10),
+        ("eth0", -1),
+        ("eth0", 65_536),
+        ("any", None),
     ],
 )
 def test_capture_rejects_invalid_interface_or_limits(
     tmp_path: Path,
     interface: str,
     port: int | None,
-    duration: int,
 ) -> None:
     executable = _write_fake_dumpcap(tmp_path)
 
     with pytest.raises(LiveCaptureError):
-        start_live_capture(interface, port, duration, executable=executable)
+        start_live_capture(interface, port, executable=executable)
 
 
 def _write_fake_dumpcap(directory: Path) -> Path:
@@ -134,7 +205,15 @@ import sys
 import time
 from pathlib import Path
 
-signal.signal(signal.SIGINT, lambda *_: sys.exit(0))
+def finish(*_):
+    args = sys.argv[1:]
+    base = Path(args[args.index("-w") + 1])
+    capture_path = base.with_name(f"{base.stem}_00001_20261203123456{base.suffix}")
+    capture_path.write_bytes(b"synthetic capture")
+    print(capture_path, flush=True)
+    raise SystemExit(0)
+
+signal.signal(signal.SIGINT, finish)
 
 if sys.argv[1:] == ["-D"]:
     print("1. lo (Loopback interface)")
@@ -150,7 +229,6 @@ args = sys.argv[1:]
 args_file = os.environ.get("PACKETSCOPE_FAKE_CAPTURE_ARGS")
 if args_file:
     Path(args_file).write_text(json.dumps(args), encoding="utf-8")
-Path(args[args.index("-w") + 1]).write_bytes(b"synthetic capture")
 while True:
     time.sleep(0.05)
 """,

@@ -7,9 +7,11 @@ from .dashboard import (
     resolve_parser_executable,
 )
 from .live_capture import (
-    MAX_CAPTURE_DURATION_SECONDS,
+    DEFAULT_CAPTURE_DIRECTORY,
+    MAX_CAPTURE_STORAGE_BYTES,
     LiveCaptureError,
     LiveCaptureSession,
+    capture_storage_usage,
     list_capture_interfaces,
     start_live_capture,
 )
@@ -30,13 +32,24 @@ def main() -> None:
         "Use only on a device and network you are authorized to monitor. "
         "This page captures one selected local interface, requests non-promiscuous "
         "mode, and excludes aggregate, remote, and known monitor-mode interfaces. "
-        "It cannot change a mode already enabled by the operating system or "
-        "another process."
+        "It uses Wireshark's dumpcap capture engine; TShark uses the same engine "
+        "and does not bypass operating-system capture permissions."
     )
     st.warning(
-        "Each session stops after at most 5 minutes or 100 MiB. Packet data is "
-        "limited to 256 bytes per packet in a temporary local PCAPNG file; the "
-        "file is removed after analysis. Alerts appear after capture stops."
+        "Captures are retained as PCAP files in the local PCAP folder (maximum "
+        "10 GB). The oldest files are removed when more space is needed. "
+        "Captured packet data is limited to 256 bytes per packet. Alerts appear "
+        "after capture stops."
+    )
+    try:
+        stored_bytes, stored_files = capture_storage_usage()
+    except LiveCaptureError as error:
+        st.error(f"Could not inspect the PCAP archive: {error}")
+        return
+    st.caption(
+        f"Archive: `{DEFAULT_CAPTURE_DIRECTORY}` — {stored_files:,} file(s), "
+        f"{stored_bytes / 1_000_000_000:.2f} / "
+        f"{MAX_CAPTURE_STORAGE_BYTES / 1_000_000_000:.0f} GB used."
     )
     capture_rules = render_rule_manager()
     signature_rules = tuple(st.session_state.get("signature_rules", ()))
@@ -56,9 +69,10 @@ def main() -> None:
     except LiveCaptureError as error:
         st.error(f"Local capture is unavailable: {error}")
         st.caption(
-            "Check that dumpcap is installed and that your account already has "
-            "capture permission. PacketScope will not request elevated privileges "
-            "or change system permissions."
+            "Check that Wireshark's dumpcap is installed and this account already "
+            "has authorized capture access. TShark uses the same capture engine. "
+            "PacketScope will not request elevated privileges or change system "
+            "permissions."
         )
         return
 
@@ -90,14 +104,6 @@ def main() -> None:
             if port_mode == "Specific port"
             else None
         )
-        duration_seconds = int(
-            st.number_input(
-                "Maximum session duration (seconds)",
-                min_value=1,
-                max_value=MAX_CAPTURE_DURATION_SECONDS,
-                value=60,
-            )
-        )
         submitted = st.form_submit_button(
             "Start local capture",
             type="primary",
@@ -121,7 +127,6 @@ def main() -> None:
                 session = start_live_capture(
                     interface_name,
                     port,
-                    duration_seconds,
                 )
                 st.session_state["capture_rules"] = capture_rules
                 st.session_state["signature_rules"] = signature_rules
@@ -155,7 +160,7 @@ def _capture_status_fragment() -> None:
 
     st.info(
         f"Capturing on {capture.interface.name}; "
-        f"{capture.seconds_remaining} second(s) remaining."
+        f"{capture.seconds_elapsed} second(s) elapsed."
     )
     if st.button("Stop capture and analyze", type="primary"):
         _finish_capture(capture)
@@ -166,10 +171,16 @@ def _finish_capture(capture: LiveCaptureSession) -> None:
     capture_name = f"Live capture on {capture.interface.name}"
     try:
         with st.spinner("Stopping capture and analyzing packet metadata..."):
-            capture_path = capture.stop()
+            capture_paths = capture.stop()
             parser_executable = resolve_parser_executable()
             analysis = analyze_records(
-                RustPcapParser(parser_executable).iter_records(capture_path),
+                (
+                    record
+                    for capture_path in capture_paths
+                    for record in RustPcapParser(parser_executable).iter_records(
+                        capture_path
+                    )
+                ),
                 rules=tuple(st.session_state.get("capture_rules", ())),
                 signature_rules=tuple(
                     st.session_state.get("signature_rules", ())

@@ -46,9 +46,9 @@ alert contracts and detection thresholds still need joint review.
   more detections impossible or unreliable.
 - Without synthetic PCAP fixtures, detection behavior cannot yet be
   regression-tested against both suspicious and benign traffic.
-- Live monitoring must remain local, authorized, bounded, and separate from
-  uploaded-capture analysis. Temporary captures can contain packet bytes and
-  must not be committed or retained after analysis.
+- Live monitoring must remain local, authorized, storage-bounded, and separate
+  from uploaded-capture analysis. Retained captures can contain packet bytes
+  and must not be committed or shared without authorization.
 - The application must not change system capture privileges or silently
   expand an interface selection to all interfaces.
 
