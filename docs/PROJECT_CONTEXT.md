@@ -33,7 +33,8 @@ Repository and GitHub Project created. The initial MVP scenarios and project
 foundation are documented; the MVP scope still requires approval from both
 developers. A Rust PCAP/PCAPNG parser CLI is implemented as an initial
 component; Python integration and joint approval of its output contract remain
-open.
+open. Initial GitHub Actions checks cover Rust formatting, tests, and Clippy;
+Python CI is pending the Python application scaffold.
 
 ## Next step
 Approve the MVP scope and JSON Lines record contract, then integrate the Rust
