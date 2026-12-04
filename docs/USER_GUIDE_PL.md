@@ -102,6 +102,16 @@ i uruchom analizę. Upload jest ograniczony do 100 MiB, a przebieg analizy do
 1 000 000 rekordów pakietów. Plik przesłany do analizy offline nie jest
 archiwizowany przez lokalny monitor.
 
+### Protokoły widoczne w PacketScope
+
+W statystykach ruchu PacketScope rozpoznaje `tcp`, `udp`, `icmp`, `icmpv6`
+i `igmp`. Inne wartości pola IP protocol / IPv6 next header są pokazywane jako
+`ip-N`, gdzie `N` jest numerem protokołu. Adresy IPv4 i IPv6 są obsługiwane;
+ramki nie-IP, takie jak ARP, są pomijane przez parser. HTTP nie jest osobną
+wartością protokołu w statystykach — sygnatury HTTP analizują czytelne żądania
+HTTP/1 przenoszone przez TCP. HTTPS pozostaje zaszyfrowanym ruchem TCP i jego
+URI nie jest dostępne do inspekcji.
+
 ## 5. Uruchomienie lokalnego monitora
 
 Uruchom w drugim terminalu (również z aktywnym `.venv`):
@@ -142,6 +152,15 @@ Po osiągnięciu limitu przechwytywanie trwa dalej, ale alerty na żywo są
 wstrzymane; po zatrzymaniu końcowa analiza zgłosi przekroczenie limitu, a PCAP
 pozostaną dostępne do analizy po zwiększeniu limitu lub wybraniu mniejszego
 zestawu.
+Sygnatury HTTP korzystają z reassembly TCP w TShark, więc mogą dopasować
+czytelne żądanie HTTP/1 podzielone między segmenty TCP, także gdy docierają
+nie po kolei.
+
+Analiza offline również składa segmenty TCP przed rozpoznaniem URI. Ze względu
+na limity zasobów parser utrzymuje maksymalnie 2 048 aktywnych kierunków
+połączeń, do 8 KiB zrekonstruowanego strumienia oraz do 8 KiB segmentów
+oczekujących (maksymalnie 32) na kierunek. Nieaktywne stany są usuwane po
+100 000 segmentów TCP. HTTP/2 i odszyfrowywanie HTTPS nie są obsługiwane.
 
 Monitor nie włącza trybu promiscuous ani monitor mode i nie wybiera
 automatycznie wszystkich interfejsów. Nie uruchamiaj monitorowania sieci lub

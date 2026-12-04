@@ -25,9 +25,9 @@ CLI adapter, synthetic integration tests, and GitHub Actions checks for both
 languages.
 The Streamlit dashboard now connects the parser, analysis summary, built-in
 detections, legacy JSON metadata rules, and a supported subset of
-Suricata-style HTTP signatures. The Rust parser extracts request URIs from
-single-packet HTTP/1 request lines; it does not reassemble TCP streams. Sample
-capture fixtures and Docker
+Suricata-style HTTP signatures. At the time of this review, the Rust parser extracted request URIs only from
+single-packet HTTP/1 request lines. The parser now performs bounded TCP stream
+reassembly for split HTTP/1 requests. Sample capture fixtures and Docker
 configuration are not implemented. A separate live-monitor dashboard captures
 one selected local interface with `dumpcap`, requesting non-promiscuous mode;
 it uses the host account's existing capture permissions and cannot undo a

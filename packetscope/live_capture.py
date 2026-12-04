@@ -110,6 +110,8 @@ class LiveCaptureSession:
 
         self._stderr_file.seek(0)
         error_output = self._stderr_file.read().decode("utf-8", errors="replace").strip()
+        if self._stream_error is not None:
+            raise self._stream_error
         if return_code != 0:
             detail = f": {error_output}" if error_output else ""
             raise LiveCaptureError(
@@ -117,8 +119,6 @@ class LiveCaptureSession:
             )
         if self._maintenance_error is not None:
             raise self._maintenance_error
-        if self._stream_error is not None:
-            raise self._stream_error
 
         capture_paths = tuple(
             sorted(
@@ -464,7 +464,9 @@ def _build_capture_command(
         "-n",
         "-l",
         "-o",
-        "tcp.desegment_tcp_streams:FALSE",
+        "tcp.desegment_tcp_streams:TRUE",
+        "-o",
+        "tcp.reassemble_out_of_order:TRUE",
         "-i",
         interface.name,
         "-p",

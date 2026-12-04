@@ -174,8 +174,8 @@ def render_rule_manager() -> tuple[CaptureRule, ...]:
         st.header("Custom PCAP rules")
         st.caption(
             "Suricata-style HTTP signatures are supported for cleartext HTTP/1 "
-            "requests visible in one packet. HTTPS and TCP stream reassembly are "
-            "not supported."
+            "requests, including requests split across TCP segments. HTTPS and "
+            "HTTP/2 are not supported."
         )
         with st.form("import-suricata-rules"):
             signature_file = st.file_uploader(

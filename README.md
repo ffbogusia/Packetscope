@@ -98,9 +98,12 @@ space plus IPv6 unique-local space, and `$EXTERNAL_NET` means addresses outside
 that set. `flow: established` currently uses the TCP ACK flag as a heuristic,
 not full stateful TCP tracking.
 
-The Rust parser extracts an HTTP/1 request URI only when the request line is
-present in one TCP packet. It does not reassemble TCP streams, parse HTTP/2, or
-decrypt HTTPS, so segmented requests and encrypted traffic will not match.
+The Rust parser reassembles bounded directional TCP streams to extract split
+cleartext HTTP/1 request lines; live capture uses TShark's TCP reassembly.
+Reassembly is limited to 2,048 concurrent flows, at most 16 KiB of buffers per
+flow, and 32 out-of-order segments per flow; stream and pending-segment buffers
+are each capped at 8 KiB. It does not parse HTTP/2 or decrypt HTTPS, so
+encrypted traffic will not match.
 The dashboard can download parsed signatures as JSONL and matching alerts as
 JSONL. Alert JSONL includes the extracted URI, which may contain sensitive
 query values; handle it as capture data.

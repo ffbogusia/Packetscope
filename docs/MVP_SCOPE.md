@@ -152,11 +152,14 @@ The dashboard also accepts a limited Suricata-style HTTP rule subset:
 `sid`/`rev`, metadata/references, and `threshold: type limit, track by_src`.
 Unsupported options fail explicitly. `#alert` lines are comments and remain
 disabled. `HOME_NET` defaults to private IPv4 and IPv6 unique-local ranges but
-can be changed in the dashboard. The parser extracts a request URI only when a
-cleartext HTTP/1 request line is present in one TCP packet; it does not
-reassemble TCP streams, parse HTTP/2, or decrypt HTTPS. `flow: established`
-uses the ACK flag as a heuristic, not stateful TCP tracking. Matching signature
-alerts can be downloaded as JSONL; that export includes the extracted URI.
+can be changed in the dashboard. The Rust parser reassembles bounded directional
+TCP streams for split cleartext HTTP/1 request lines; live capture uses TShark's
+TCP reassembly. Offline reassembly is limited to 2,048 concurrent flows, an
+8 KiB stream buffer plus an 8 KiB pending-segment buffer, and 32 out-of-order
+segments per flow. HTTP/2 and encrypted HTTPS remain unsupported.
+`flow: established` uses the ACK flag as a heuristic, not stateful TCP tracking.
+Matching signature alerts can be downloaded as JSONL; that export includes the
+extracted URI.
 Signature matching stops with an explicit error after 10,000 alerts per analysis
 to bound result size.
 
@@ -180,9 +183,9 @@ to bound result size.
   The full traffic summary is computed after capture stops. Live alert
   processing uses the configured packet-record limit; capture and archival
   continue if that analysis limit is reached.
-- HTTP URI signatures inspect only cleartext HTTP/1 request lines found within
-  one packet. They do not detect encrypted HTTPS or requests split across TCP
-  segments.
+- HTTP URI signatures inspect cleartext HTTP/1 request lines, including lines
+  reconstructed across bounded TCP flows. They do not detect encrypted HTTPS or
+  HTTP/2.
 - The MVP does not infer intent or attribute activity to a person.
 - Alerts are evidence-based suggestions, not confirmed compromises.
 - Benign and malicious test cases must cover both detections.

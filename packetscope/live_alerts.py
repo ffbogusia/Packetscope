@@ -17,7 +17,7 @@ from .signatures import (
 
 MAX_LIVE_ALERT_HISTORY = 100
 _NANOSECONDS_PER_SECOND = 1_000_000_000
-_MAX_TSHARK_LINE_LENGTH = 8_192
+_MAX_TSHARK_LINE_LENGTH = 16_384
 TSHARK_OUTPUT_FIELDS = (
     "frame.time_epoch",
     "ip.src",
@@ -35,6 +35,7 @@ TSHARK_OUTPUT_FIELDS = (
     "icmpv6.type",
     "igmp.type",
     "tcp.payload",
+    "http.request.uri",
 )
 
 
@@ -149,7 +150,7 @@ def parse_tshark_record(line: str) -> PacketRecord | None:
         source_port, destination_port = _parse_ports(tcp_source, tcp_destination)
         protocol, protocol_number = "tcp", 6
         tcp_flags = _parse_integer(fields[11], "TCP flags")
-        http_uri = _parse_http_uri(fields[15])
+        http_uri = _parse_tshark_http_uri(fields[16]) or _parse_http_uri(fields[15])
     elif udp_source or udp_destination:
         source_port, destination_port = _parse_ports(udp_source, udp_destination)
         protocol, protocol_number = "udp", 17
@@ -248,3 +249,15 @@ def _parse_http_uri(payload_hex: str) -> str | None:
     ):
         return None
     return uri
+
+
+def _parse_tshark_http_uri(value: str) -> str | None:
+    if not value:
+        return None
+    if (
+        len(value) > 4_096
+        or not value.isascii()
+        or any(not character.isprintable() or character.isspace() for character in value)
+    ):
+        raise ValueError("TShark emitted an invalid HTTP request URI")
+    return value

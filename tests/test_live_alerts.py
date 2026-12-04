@@ -23,10 +23,20 @@ def test_tshark_fields_are_converted_to_normalized_packet_records() -> None:
     assert record.http_uri == "/sample?q=1"
 
 
-def test_tshark_non_ip_packets_are_ignored_and_malformed_records_rejected() -> None:
-    assert parse_tshark_record("\t" * 15) is None
+def test_tshark_reassembled_http_uri_is_used_without_single_packet_payload() -> None:
+    fields = _tshark_line("/split-request").split("\t")
+    fields[15] = ""
 
-    with pytest.raises(ValueError, match="expected 16"):
+    record = parse_tshark_record("\t".join(fields))
+
+    assert record is not None
+    assert record.http_uri == "/split-request"
+
+
+def test_tshark_non_ip_packets_are_ignored_and_malformed_records_rejected() -> None:
+    assert parse_tshark_record("\t" * 16) is None
+
+    with pytest.raises(ValueError, match="expected 17"):
         parse_tshark_record("not a TShark record")
 
 
@@ -89,6 +99,7 @@ def _tshark_line(uri: str) -> str:
         "",
         "",
         f"GET {uri} HTTP/1.1\r\n".encode().hex(),
+        uri,
     ]
     return "\t".join(fields)
 
@@ -120,6 +131,7 @@ def _packet(
                 "",
                 "",
                 payload,
+                uri or "",
             ]
         )
     )

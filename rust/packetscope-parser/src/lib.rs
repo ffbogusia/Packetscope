@@ -1,3 +1,4 @@
+use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::io::{self, Read};
 
@@ -10,6 +11,10 @@ use serde::Serialize;
 const INITIAL_BUFFER_SIZE: usize = 65_536;
 const MAX_BUFFER_SIZE: usize = 16 * 1024 * 1024;
 const NANOS_PER_SECOND: u128 = 1_000_000_000;
+const MAX_TCP_FLOWS: usize = 2_048;
+const MAX_TCP_FLOW_IDLE_PACKETS: usize = 100_000;
+const MAX_TCP_STREAM_BUFFER: usize = 8 * 1024;
+const MAX_TCP_PENDING_SEGMENTS: usize = 32;
 
 #[derive(Debug, Serialize, PartialEq, Eq)]
 pub struct CaptureTimestamp {
@@ -80,6 +85,7 @@ where
     let mut previous_incomplete = None;
     let mut legacy_interface = None;
     let mut interfaces = Vec::<Interface>::new();
+    let mut tcp_reassembler = TcpReassembler::default();
     let mut emitted = 0;
 
     loop {
@@ -113,12 +119,16 @@ where
                             packet.data,
                             interface.linktype,
                             Some(timestamp),
+                            &mut tcp_reassembler,
                             &mut emit,
                             &mut emitted,
                         )?;
                     }
                     PcapBlockOwned::NG(block) => match block {
-                        Block::SectionHeader(_) => interfaces.clear(),
+                        Block::SectionHeader(_) => {
+                            interfaces.clear();
+                            tcp_reassembler.flows.clear();
+                        }
                         Block::InterfaceDescription(description) => {
                             let timestamp_resolution =
                                 description.ts_resolution().ok_or_else(|| {
@@ -152,6 +162,7 @@ where
                                 packet.packet_data(),
                                 interface.linktype,
                                 Some(timestamp),
+                                &mut tcp_reassembler,
                                 &mut emit,
                                 &mut emitted,
                             )?;
@@ -166,6 +177,7 @@ where
                                 packet.packet_data(),
                                 interface.linktype,
                                 None,
+                                &mut tcp_reassembler,
                                 &mut emit,
                                 &mut emitted,
                             )?;
@@ -211,6 +223,7 @@ fn emit_packet<F>(
     bytes: &[u8],
     linktype: Linktype,
     timestamp: Option<CaptureTimestamp>,
+    tcp_reassembler: &mut TcpReassembler,
     emit: &mut F,
     emitted: &mut usize,
 ) -> Result<(), ParserError>
@@ -218,15 +231,25 @@ where
     F: FnMut(PacketRecord) -> io::Result<()>,
 {
     let packet = parse_packet(bytes, linktype)?;
-    if let Some(mut record) = packet {
-        record.timestamp = timestamp;
-        emit(record).map_err(ParserError::Output)?;
+    if let Some(mut packet) = packet {
+        packet.record.timestamp = timestamp;
+        if let Some(segment) = packet.tcp_segment {
+            if let Some(uri) = tcp_reassembler.observe(segment) {
+                packet.record.http_uri.get_or_insert(uri);
+            }
+        }
+        emit(packet.record).map_err(ParserError::Output)?;
         *emitted += 1;
     }
     Ok(())
 }
 
-fn parse_packet(bytes: &[u8], linktype: Linktype) -> Result<Option<PacketRecord>, ParserError> {
+struct ParsedPacket {
+    record: PacketRecord,
+    tcp_segment: Option<TcpSegment>,
+}
+
+fn parse_packet(bytes: &[u8], linktype: Linktype) -> Result<Option<ParsedPacket>, ParserError> {
     let packet = match linktype.0 {
         1 => SlicedPacket::from_ethernet(bytes),
         101 | 228 | 229 => SlicedPacket::from_ip(bytes),
@@ -258,52 +281,216 @@ fn parse_packet(bytes: &[u8], linktype: Linktype) -> Result<Option<PacketRecord>
         NetSlice::Arp(_) => return Ok(None),
     };
 
-    let (protocol, protocol_number, source_port, destination_port, tcp_flags, http_uri) =
-        match packet.transport.as_ref() {
-            Some(TransportSlice::Tcp(tcp)) => {
-                let header = tcp.slice();
-                let flags = tcp_flags(header);
-                (
-                    "tcp".to_owned(),
-                    6,
-                    Some(tcp.source_port()),
-                    Some(tcp.destination_port()),
-                    Some(flags),
-                    parse_http_uri(tcp.payload()),
-                )
-            }
-            Some(TransportSlice::Udp(udp)) => (
-                "udp".to_owned(),
-                17,
-                Some(udp.source_port()),
-                Some(udp.destination_port()),
-                None,
-                None,
-            ),
-            Some(TransportSlice::Icmpv4(_)) => ("icmp".to_owned(), 1, None, None, None, None),
-            Some(TransportSlice::Icmpv6(_)) => ("icmpv6".to_owned(), 58, None, None, None, None),
-            Some(TransportSlice::Igmp(_)) => ("igmp".to_owned(), 2, None, None, None, None),
-            None => (
-                format!("ip-{ip_protocol}"),
-                ip_protocol,
-                None,
-                None,
-                None,
-                None,
-            ),
-        };
-
-    Ok(Some(PacketRecord {
-        timestamp: None,
-        source_ip,
-        destination_ip,
-        source_port,
-        destination_port,
+    let (
         protocol,
         protocol_number,
+        source_port,
+        destination_port,
         tcp_flags,
         http_uri,
+        tcp_segment,
+    ) = match packet.transport.as_ref() {
+        Some(TransportSlice::Tcp(tcp)) => {
+            let flags = tcp_flags(tcp.slice());
+            (
+                "tcp".to_owned(),
+                6,
+                Some(tcp.source_port()),
+                Some(tcp.destination_port()),
+                Some(flags),
+                parse_http_uri(tcp.payload()),
+                Some(TcpSegment {
+                    source_ip: source_ip.clone(),
+                    destination_ip: destination_ip.clone(),
+                    source_port: tcp.source_port(),
+                    destination_port: tcp.destination_port(),
+                    sequence: tcp.sequence_number(),
+                    syn: tcp.syn(),
+                    fin_or_rst: tcp.fin() || tcp.rst(),
+                    payload: tcp.payload().to_vec(),
+                }),
+            )
+        }
+        Some(TransportSlice::Udp(udp)) => (
+            "udp".to_owned(),
+            17,
+            Some(udp.source_port()),
+            Some(udp.destination_port()),
+            None,
+            None,
+            None,
+        ),
+        Some(TransportSlice::Icmpv4(_)) => ("icmp".to_owned(), 1, None, None, None, None, None),
+        Some(TransportSlice::Icmpv6(_)) => ("icmpv6".to_owned(), 58, None, None, None, None, None),
+        Some(TransportSlice::Igmp(_)) => ("igmp".to_owned(), 2, None, None, None, None, None),
+        None => (
+            format!("ip-{ip_protocol}"),
+            ip_protocol,
+            None,
+            None,
+            None,
+            None,
+            None,
+        ),
+    };
+
+    Ok(Some(ParsedPacket {
+        record: PacketRecord {
+            timestamp: None,
+            source_ip,
+            destination_ip,
+            source_port,
+            destination_port,
+            protocol,
+            protocol_number,
+            tcp_flags,
+            http_uri,
+        },
+        tcp_segment,
     }))
+}
+
+#[derive(Clone, Hash, PartialEq, Eq)]
+struct TcpFlowKey {
+    source_ip: String,
+    destination_ip: String,
+    source_port: u16,
+    destination_port: u16,
+}
+
+struct TcpSegment {
+    source_ip: String,
+    destination_ip: String,
+    source_port: u16,
+    destination_port: u16,
+    sequence: u32,
+    syn: bool,
+    fin_or_rst: bool,
+    payload: Vec<u8>,
+}
+
+#[derive(Default)]
+struct TcpFlow {
+    next_sequence: u32,
+    buffer: Vec<u8>,
+    pending: BTreeMap<u32, Vec<u8>>,
+    pending_bytes: usize,
+    last_seen: usize,
+}
+
+#[derive(Default)]
+struct TcpReassembler {
+    flows: HashMap<TcpFlowKey, TcpFlow>,
+    packet_index: usize,
+}
+
+impl TcpReassembler {
+    fn observe(&mut self, segment: TcpSegment) -> Option<String> {
+        self.packet_index += 1;
+        if self.packet_index % 1024 == 0 {
+            self.flows.retain(|_, flow| {
+                self.packet_index.saturating_sub(flow.last_seen) <= MAX_TCP_FLOW_IDLE_PACKETS
+            });
+        }
+
+        let key = TcpFlowKey {
+            source_ip: segment.source_ip.clone(),
+            destination_ip: segment.destination_ip.clone(),
+            source_port: segment.source_port,
+            destination_port: segment.destination_port,
+        };
+        let sequence = segment.sequence.wrapping_add(u32::from(segment.syn));
+        if segment.syn {
+            self.flows.remove(&key);
+        }
+        if !self.flows.contains_key(&key) && self.flows.len() >= MAX_TCP_FLOWS {
+            if let Some(oldest_key) = self
+                .flows
+                .iter()
+                .min_by_key(|(_, flow)| flow.last_seen)
+                .map(|(key, _)| key.clone())
+            {
+                self.flows.remove(&oldest_key);
+            }
+        }
+
+        let flow = self.flows.entry(key.clone()).or_insert_with(|| TcpFlow {
+            next_sequence: sequence,
+            ..TcpFlow::default()
+        });
+        flow.last_seen = self.packet_index;
+
+        let uri = if segment.payload.is_empty() {
+            None
+        } else {
+            insert_tcp_payload(flow, sequence, &segment.payload)
+        };
+        if segment.fin_or_rst {
+            self.flows.remove(&key);
+        }
+        uri
+    }
+}
+
+fn insert_tcp_payload(flow: &mut TcpFlow, sequence: u32, payload: &[u8]) -> Option<String> {
+    let mut matched_uri = append_contiguous_payload(flow, sequence, payload);
+    while flow.pending.contains_key(&flow.next_sequence) {
+        let pending = flow.pending.remove(&flow.next_sequence)?;
+        flow.pending_bytes = flow.pending_bytes.saturating_sub(pending.len());
+        let uri = append_contiguous_payload(flow, flow.next_sequence, &pending);
+        if matched_uri.is_none() {
+            matched_uri = uri;
+        }
+    }
+    matched_uri
+}
+
+fn append_contiguous_payload(flow: &mut TcpFlow, sequence: u32, payload: &[u8]) -> Option<String> {
+    let offset = sequence.wrapping_sub(flow.next_sequence) as i32;
+    if offset > 0 {
+        if offset as usize <= MAX_TCP_STREAM_BUFFER
+            && flow.pending.len() < MAX_TCP_PENDING_SEGMENTS
+            && !flow.pending.contains_key(&sequence)
+            && flow
+                .pending_bytes
+                .saturating_add(flow.buffer.len())
+                .saturating_add(payload.len())
+                <= MAX_TCP_STREAM_BUFFER
+        {
+            flow.pending.insert(sequence, payload.to_vec());
+            flow.pending_bytes += payload.len();
+        }
+        return None;
+    }
+
+    let overlap = offset.unsigned_abs() as usize;
+    if overlap >= payload.len() {
+        return None;
+    }
+    let payload = &payload[overlap..];
+    flow.next_sequence = flow.next_sequence.wrapping_add(payload.len() as u32);
+    let available = MAX_TCP_STREAM_BUFFER.saturating_sub(flow.buffer.len());
+    flow.buffer
+        .extend_from_slice(&payload[..payload.len().min(available)]);
+
+    let mut matched_uri = None;
+    while let Some(line_end) = flow.buffer.iter().position(|byte| *byte == b'\n') {
+        if matched_uri.is_none() {
+            matched_uri = parse_http_uri(&flow.buffer[..=line_end]);
+        }
+        let line_length = line_end + 1;
+        flow.buffer.drain(..line_length);
+        if matched_uri.is_some() {
+            break;
+        }
+    }
+
+    if flow.buffer.len() == MAX_TCP_STREAM_BUFFER && !flow.buffer.contains(&b'\n') {
+        flow.buffer.clear();
+        flow.pending.clear();
+        flow.pending_bytes = 0;
+    }
+    matched_uri
 }
 
 fn parse_http_uri(payload: &[u8]) -> Option<String> {
@@ -421,6 +608,24 @@ mod tests {
     }
 
     #[test]
+    fn reassembles_split_http_request_line_across_out_of_order_segments() {
+        let request = b"GET /split-request HTTP/1.1\r\nHost: example.com\r\n\r\n";
+        let split = 12;
+        let first_sequence = 101;
+        let syn = tcp_payload_frame(100, 0x02, b"");
+        let second = tcp_payload_frame(first_sequence + split as u32, 0x10, &request[split..]);
+        let first = tcp_payload_frame(first_sequence, 0x10, &request[..split]);
+        let capture = classic_pcap_frames(&[syn, second, first]);
+
+        let records = parse_bytes(capture).unwrap();
+
+        assert_eq!(records.len(), 3);
+        assert_eq!(records[0].http_uri, None);
+        assert_eq!(records[1].http_uri, None);
+        assert_eq!(records[2].http_uri.as_deref(), Some("/split-request"));
+    }
+
+    #[test]
     fn extracts_uri_from_standard_extension_http_methods() {
         assert_eq!(
             parse_http_uri(b"M-SEARCH /device HTTP/1.1\r\n"),
@@ -513,6 +718,15 @@ mod tests {
         frame
     }
 
+    fn tcp_payload_frame(sequence: u32, flags: u8, payload: &[u8]) -> Vec<u8> {
+        let mut frame = ethernet_ipv4_tcp(flags);
+        let ip_length = 40 + payload.len();
+        frame[16..18].copy_from_slice(&(ip_length as u16).to_be_bytes());
+        frame[38..42].copy_from_slice(&sequence.to_be_bytes());
+        frame.extend_from_slice(payload);
+        frame
+    }
+
     fn ethernet_ipv4_udp() -> Vec<u8> {
         let mut frame = ethernet_header(0x0800);
         frame.extend_from_slice(&[
@@ -545,6 +759,18 @@ mod tests {
 
     fn classic_pcap(frame: &[u8], seconds: u32, fraction: u32) -> Vec<u8> {
         classic_pcap_with_linktype(frame, 1, seconds, fraction)
+    }
+
+    fn classic_pcap_frames(frames: &[Vec<u8>]) -> Vec<u8> {
+        let mut capture = classic_pcap(&frames[0], 1, 0);
+        for frame in &frames[1..] {
+            capture.extend_from_slice(&2u32.to_le_bytes());
+            capture.extend_from_slice(&0u32.to_le_bytes());
+            capture.extend_from_slice(&(frame.len() as u32).to_le_bytes());
+            capture.extend_from_slice(&(frame.len() as u32).to_le_bytes());
+            capture.extend_from_slice(frame);
+        }
+        capture
     }
 
     fn classic_pcap_with_linktype(

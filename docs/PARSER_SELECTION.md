@@ -49,10 +49,12 @@ Each emitted IP packet has this shape:
 
 `timestamp` is `null` for PCAPNG Simple Packet Blocks, which do not carry a
 timestamp. Ports and TCP flags are `null` when the packet does not contain
-those fields. `http_uri` is optional and appears only when a cleartext HTTP/1.0
-or HTTP/1.1 request line is present in one TCP packet. Non-IP packets are
-skipped. The exact cross-language contract remains subject to review under
-Issue #5.
+those fields. `http_uri` is optional and appears when the parser recognizes a
+cleartext HTTP/1.0 or HTTP/1.1 request line, including lines reconstructed from
+TCP segments. Reassembly is bounded to 2,048 flows, at most 16 KiB of buffers
+per flow, and 32 out-of-order segments per flow; both the stream and
+pending-segment buffers are limited to 8 KiB. Non-IP packets are skipped. The
+exact cross-language contract remains subject to review under Issue #5.
 
 ## Input handling and limits
 

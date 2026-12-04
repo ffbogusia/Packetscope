@@ -100,11 +100,15 @@ def test_capture_uses_one_non_promiscuous_interface_and_resource_limits(
     assert args[args.index("-s") + 1] == str(CAPTURE_SNAPLEN_BYTES)
     assert "-a" not in args
     assert args[args.index("-F") + 1] == "pcap"
-    assert args[args.index("-o") + 1] == "tcp.desegment_tcp_streams:FALSE"
+    assert args[args.index("-o") + 1] == "tcp.desegment_tcp_streams:TRUE"
+    assert args[args.index("-o", args.index("-o") + 1) + 1] == (
+        "tcp.reassemble_out_of_order:TRUE"
+    )
     assert "-P" in args
     assert args[args.index("-T") + 1] == "fields"
     assert args[args.index("-e") + 1] == "frame.time_epoch"
     assert "tcp.payload" in args
+    assert "http.request.uri" in args
     ring_options = [
         args[index + 1] for index, value in enumerate(args[:-1]) if value == "-b"
     ]
@@ -364,6 +368,7 @@ def _tshark_syn_line(destination_port: int, second: int) -> str:
             "6",
             "",
             "0x0002",
+            "",
             "",
             "",
             "",
