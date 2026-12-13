@@ -182,9 +182,13 @@ Parser można uruchomić osobno, podając ścieżkę do pliku:
 cargo run --release --manifest-path rust/packetscope-parser/Cargo.toml -- path/to/capture.pcap
 ```
 
-Testy projektu uruchom z aktywnym środowiskiem wirtualnym:
+Testy integracyjne wymagają parsera w katalogu `rust/packetscope-parser/target/debug/`.
+Wersja zbudowana z opcją `--release` trafia do osobnego katalogu.
+W katalogu głównym projektu aktywuj środowisko wirtualne, zbuduj parser
+w trybie debug i uruchom testy.
 
 ```sh
+cargo build --manifest-path rust/packetscope-parser/Cargo.toml --locked
 python -m pytest
 ```
 

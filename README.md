@@ -9,6 +9,12 @@ Offline capture analysis and authorized local network monitoring
 - [Rust PCAP parser](docs/PARSER_SELECTION.md)
 - [Configuration and launch guide (Polish)](docs/USER_GUIDE_PL.md)
 
+## Contributing
+
+Follow the [development guide](docs/DEVELOPMENT.md) to set up Python 3.13
+and Rust and run the local checks. Use one branch per issue and link the
+issue in your pull request for review.
+
 ## Rust PCAP parser
 
 Build and run the offline parser with:
@@ -31,9 +37,13 @@ for record in parser.iter_records("path/to/capture.pcap"):
     print(record.protocol, record.source_ip, record.destination_ip)
 ```
 
-Install the package and run the Python/Rust integration tests with Python 3.13:
+The release build above is for running the parser. The Python integration
+tests look for the debug executable in `rust/packetscope-parser/target/debug/`.
+Activate your Python 3.13 environment and run these commands from the
+repository root.
 
 ```sh
+cargo build --manifest-path rust/packetscope-parser/Cargo.toml --locked
 python -m pip install --editable ".[test]"
 python -m pytest
 ```

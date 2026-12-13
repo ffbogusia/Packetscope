@@ -223,3 +223,21 @@ __marimo__/
 
 # Local packet captures may contain sensitive traffic.
 /PCAP/
+# Ignore mixed-case extensions and compressed copies in any directory.
+*.[pP][cC][aA][pP]
+*.[pP][cC][aA][pP][nN][gG]
+*.[pP][cC][aA][pP].*
+*.[pP][cC][aA][pP][nN][gG].*
+
+# Local credentials and keys
+.aws/
+secrets/
+*.pem
+*.key
+
+# Editor and operating system files
+.vscode/
+.idea/
+*.code-workspace
+.DS_Store
+Thumbs.db
