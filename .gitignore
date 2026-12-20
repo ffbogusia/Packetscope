@@ -229,6 +229,11 @@ __marimo__/
 *.[pP][cC][aA][pP].*
 *.[pP][cC][aA][pP][nN][gG].*
 
+# Approved synthetic PCAP fixtures for Issue #9.
+!/tests/fixtures/pcap/benign_basic.pcap
+!/tests/fixtures/pcap/port_scan.pcap
+!/tests/fixtures/pcap/high_connection_rate.pcap
+
 # Local credentials and keys
 .aws/
 secrets/
